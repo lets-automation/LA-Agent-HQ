@@ -31,3 +31,6 @@ backups/
 Thumbs.db
 .vscode/
 .idea/
+
+# Deploy state (scripts/update.sh)
+.deploy/

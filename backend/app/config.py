@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=("../.env", ".env"), env_file_encoding="utf-8", extra="ignore")
 
     app_env: str = "development"
+    app_version: str = "dev"  # set by the Docker build (git commit)
     session_secret: str = ""
     database_url: str = "postgresql+asyncpg://hq:hq@localhost:5432/hq"
     redis_url: str = "redis://localhost:6379/0"

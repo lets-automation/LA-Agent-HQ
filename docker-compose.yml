@@ -1,10 +1,22 @@
-# Local + production stack. Caddy (HTTPS) is added in Phase 8.
+# Local + production stack. For production add docker-compose.prod.yml (Caddy HTTPS + nightly backups), see DEPLOY.md.
+# Host ports bind to 127.0.0.1 only; in production Caddy is the only public entry point.
+
+x-logging: &logging
+  # Rotate container logs (max 5 x 10 MB per service).
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 x-backend: &backend
   build:
     context: .
     dockerfile: backend/Dockerfile
+    args:
+      APP_VERSION: ${APP_VERSION:-dev}
   image: la-agent-hq-backend:latest
   restart: unless-stopped
+  logging: *logging
   env_file: .env
   environment:
     DATABASE_URL: postgresql+asyncpg://hq:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/hq
@@ -25,6 +37,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: hq
       POSTGRES_DB: hq
@@ -42,6 +55,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *logging
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redisdata:/data
@@ -73,10 +87,11 @@ services:
         API_INTERNAL_URL: http://api:8000
     image: la-agent-hq-web:latest
     restart: unless-stopped
+    logging: *logging
     depends_on:
       api: { condition: service_healthy }
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
 
 volumes:
   pgdata:

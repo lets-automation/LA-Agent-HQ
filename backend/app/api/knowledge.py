@@ -18,6 +18,7 @@ from app.rag import store
 from app.rag.embeddings import get_embedder
 from app.runtime.queue import spawn
 from app.services import files as files_svc
+from app.services import ratelimit
 
 router = APIRouter(prefix="/api", tags=["knowledge"])
 
@@ -39,6 +40,7 @@ async def list_docs(_user: User = Depends(current_user), db: AsyncSession = Depe
 @router.post("/knowledge", status_code=201)
 async def upload_docs(files: list[UploadFile], user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> list[dict[str, Any]]:
     """Upload company documents; each is indexed in the background (status: processing → ready)."""
+    await ratelimit.enforce(f"upload:{user.id}", 30, 60, "Too many uploads in a minute. Wait a moment and try again.")
     if not files or len(files) > 20:
         raise HTTPException(400, "Upload between 1 and 20 files at a time.")
     created = []

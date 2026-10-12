@@ -15,12 +15,20 @@ from app.api import activity, agents, approvals, auth, budget, chats, company, f
 from app.config import get_settings
 from app.db.session import sessionmaker
 from app.runtime import events, scheduler
+from app.services import ratelimit
 from app.services.seed import ensure_company, seed_agents
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger(__name__)
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+API_REQUESTS_PER_MIN = 600  # per IP, all /api routes together (generous: the UI polls)
 
 
 async def first_run_setup() -> None:
@@ -53,11 +61,16 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def origin_check(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-        """CSRF defence: state-changing requests from a browser must come from our own origin."""
+        """CSRF defence (foreign Origin on unsafe methods -> 403), a per-IP API rate limit, security headers."""
         origin = request.headers.get("origin")
         if request.method in UNSAFE_METHODS and origin and origin.rstrip("/") not in get_settings().origins:
             return JSONResponse({"detail": "Request blocked: unknown origin."}, status_code=403)
-        return await call_next(request)
+        if request.url.path.startswith("/api/") and await ratelimit.hit(f"api:{ratelimit.client_ip(request)}", API_REQUESTS_PER_MIN, 60):
+            return JSONResponse({"detail": "Too many requests. Slow down for a minute."}, status_code=429, headers={"Retry-After": "60"})
+        response = await call_next(request)
+        for k, v in SECURITY_HEADERS.items():
+            response.headers.setdefault(k, v)
+        return response
 
     app.include_router(health.router)
     for module in (auth, chats, files, budget, company, agents, hires, approvals, tasks, activity, users, knowledge, leads):

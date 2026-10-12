@@ -18,12 +18,12 @@ import httpx  # noqa: E402
 import pytest  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine  # noqa: E402
 
-from app.api import auth as auth_api  # noqa: E402
 from app.db import session as db_session  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.llm import gateway  # noqa: E402
 from app.models import Role, User  # noqa: E402
 from app.runtime import queue  # noqa: E402
+from app.services import ratelimit  # noqa: E402
 from app.services import redis as redis_svc  # noqa: E402
 from app.services.auth import hash_password  # noqa: E402
 from app.services.seed import ensure_company, seed_agents  # noqa: E402
@@ -33,13 +33,37 @@ PASSWORD = "correct-horse-battery"
 
 
 class FakeRedis:
+    """Just enough Redis for health checks, rate limits and heartbeat stamps."""
+
     def __init__(self, up: bool = True) -> None:
         self.up = up
+        self.data: dict[str, str] = {}
 
-    async def ping(self) -> bool:
+    def _check(self) -> None:
         if not self.up:
             raise ConnectionError("down")
+
+    async def ping(self) -> bool:
+        self._check()
         return True
+
+    async def incr(self, key: str) -> int:
+        self._check()
+        self.data[key] = str(int(self.data.get(key, "0")) + 1)
+        return int(self.data[key])
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        self._check()
+        return key in self.data
+
+    async def set(self, key: str, value: str, **_kw: object) -> bool:
+        self._check()
+        self.data[key] = str(value)
+        return True
+
+    async def get(self, key: str) -> str | None:
+        self._check()
+        return self.data.get(key)
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +74,7 @@ async def engine(tmp_path: Path) -> AsyncIterator[object]:
         await conn.run_sync(Base.metadata.create_all)
     db_session.set_engine(eng)
     redis_svc.set_redis(FakeRedis())  # type: ignore[arg-type]
-    auth_api._attempts.clear()
+    ratelimit.reset_local()
     yield eng
     await queue.wait_idle()  # background agent runs finish before the DB goes away
     queue._drains.clear()

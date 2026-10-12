@@ -11,6 +11,7 @@ from app.api.deps import current_user
 from app.db.session import get_db
 from app.models import Role, UploadedFile, User
 from app.services import files as files_svc
+from app.services import ratelimit
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 
@@ -25,6 +26,7 @@ class FileOut(BaseModel):
 
 @router.post("", response_model=FileOut, status_code=201)
 async def upload(file: UploadFile, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> FileOut:
+    await ratelimit.enforce(f"upload:{user.id}", 30, 60, "Too many uploads in a minute. Wait a moment and try again.")
     filename = (file.filename or "file").replace("\\", "/").split("/")[-1][:255]
     data = await file.read()
     if not data:

@@ -16,6 +16,7 @@ from app.db.base import utcnow
 from app.db.session import get_db
 from app.models import Lead, LeadStatus, User
 from app.services import leads as svc
+from app.services import ratelimit
 
 router = APIRouter(prefix="/api/leads", tags=["leads"])
 
@@ -121,6 +122,7 @@ async def delete_lead(lead_id: int, _admin: User = Depends(admin_user), db: Asyn
 
 @router.post("/import")
 async def import_csv(file: UploadFile, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    await ratelimit.enforce(f"lead-import:{user.id}", 10, 60, "Too many imports in a minute. Wait a moment and try again.")
     raw = await file.read(MAX_CSV_BYTES + 1)
     if len(raw) > MAX_CSV_BYTES:
         raise HTTPException(400, "CSV is too large (max 2 MB).")

@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import admin_user
+from app.config import get_settings
 from app.db.base import utcnow
 from app.models import Company, Role, User, UserSession
 from app.services import redis as redis_svc
@@ -18,16 +19,24 @@ from app.services.auth import add_user, hash_password, verify_password
 from tests.conftest import PASSWORD, FakeRedis, login
 
 
-async def test_health_ok(client: httpx.AsyncClient) -> None:
+async def test_health_ok(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "run_mode", "worker")  # production: Redis is required
     r = await client.get("/health")
     assert r.status_code == 200
     assert r.json() == {"status": "ok", "db": True, "redis": True}
 
 
-async def test_health_reports_redis_down(client: httpx.AsyncClient) -> None:
+async def test_health_reports_redis_down(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "run_mode", "worker")
     redis_svc.set_redis(FakeRedis(up=False))  # type: ignore[arg-type]
     r = await client.get("/api/health")
     assert r.status_code == 503 and r.json()["redis"] is False
+
+
+async def test_health_inline_mode_needs_no_redis(client: httpx.AsyncClient) -> None:
+    redis_svc.set_redis(FakeRedis(up=False))  # type: ignore[arg-type]
+    r = await client.get("/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok", "db": True, "redis": None}
 
 
 async def test_company_created_on_startup(client: httpx.AsyncClient, db: AsyncSession) -> None:

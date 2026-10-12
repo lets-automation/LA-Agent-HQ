@@ -15,6 +15,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { SystemHealth } from "@/components/settings/system-health";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -278,6 +279,12 @@ export default function SettingsPage() {
       {isAdmin && (
         <Section title="People" description="Internal users only — there is no public sign-up.">
           <Users />
+        </Section>
+      )}
+
+      {isAdmin && (
+        <Section title="System health" description="Refreshes every 20 seconds.">
+          <SystemHealth />
         </Section>
       )}
 

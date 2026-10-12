@@ -185,8 +185,13 @@ test("runtime: watch a run live, external action waits in Approvals, kill switch
   await expect(page.getByText("Recently decided")).toBeVisible();
   await expect(page.getByText(/LinkedIn isn't connected, so it was not auto-posted/)).toBeVisible();
 
-  // Kill switch.
+  // Health dashboard + kill switch.
   await page.getByRole("link", { name: "Settings" }).click();
+  const checks = page.getByRole("list", { name: "Health checks" });
+  await expect(checks.getByText("Database")).toBeVisible();
+  await expect(checks.getByText(/No backup recorded yet/)).toBeVisible();
+  await checks.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SHOTS}/21-health.png` });
   await page.getByRole("button", { name: "Pause everything" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Pause everything" }).click();
   await expect(page.getByText("The company is paused.")).toBeVisible();

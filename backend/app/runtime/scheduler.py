@@ -20,8 +20,11 @@ from app.config import get_settings
 from app.db.session import sessionmaker
 from app.models import Agent, AgentStatus, Company, InboxItem, Run, RunStatus, Task, TaskStatus
 from app.runtime.queue import dispatch, enqueue_run
+from app.services.redis import get_redis
 
 log = logging.getLogger(__name__)
+
+last_tick: datetime | None = None  # this process's most recent tick (health dashboard)
 
 
 def is_due(expr: str | None, minute: datetime) -> bool:
@@ -47,8 +50,15 @@ async def has_work(agent_id: int) -> bool:
 
 async def tick(now: datetime | None = None) -> list[int]:
     """One scheduler pass for the current minute. Returns ids of the runs it queued."""
+    global last_tick
     tz = ZoneInfo(get_settings().timezone)
     minute = (now or datetime.now(tz)).astimezone(tz).replace(second=0, microsecond=0)
+    last_tick = datetime.now(tz)
+    if get_settings().run_mode == "worker":  # shared stamp, so the API process can see the worker is alive
+        try:
+            await get_redis().set("hq:scheduler:last_tick", last_tick.isoformat(), ex=3600)
+        except Exception:  # noqa: BLE001 — the health dashboard will show it as stale
+            log.warning("could not stamp the scheduler tick in Redis")
     async with sessionmaker()() as db:
         company = (await db.execute(select(Company))).scalars().first()
         if company is None or company.paused:

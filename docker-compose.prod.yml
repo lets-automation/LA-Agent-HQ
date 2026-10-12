@@ -1,0 +1,49 @@
+# Production add-ons (use together with docker-compose.yml, see DEPLOY.md):
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# - caddy: HTTPS on HQ_DOMAIN (Let's Encrypt), the only service reachable from the internet
+# - backup: nightly 02:00 IST Postgres dump + files archive into ./backups, kept BACKUP_KEEP_DAYS (14) days
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      HQ_DOMAIN: ${HQ_DOMAIN:?set HQ_DOMAIN in .env (e.g. hq.example.com)}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+
+  backup:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    logging: *logging
+    entrypoint: ["bash", "/scripts/backup-loop.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      TZ: Asia/Kolkata
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./backups:/backups
+      - files:/data/files
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -18,11 +18,13 @@ from app.db.base import utcnow
 from app.db.session import get_db
 from app.models import Agent, AgentStatus, Conversation, Message, UploadedFile, User
 from app.runtime.chat import message_out, start_turn
+from app.services import ratelimit
 from app.services.seed import get_chief
 
 router = APIRouter(prefix="/api/conversations", tags=["chat"])
 
 KEEPALIVE_S = 15
+CHAT_PER_MIN = 20
 
 
 class ConversationOut(BaseModel):
@@ -133,6 +135,7 @@ async def _busy(db: AsyncSession, conversation_id: int) -> bool:
 @router.post("/{conversation_id}/messages")
 async def send_message(conversation_id: int, body: SendIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> StreamingResponse:
     conv = await _own(db, user, conversation_id)
+    await ratelimit.enforce(f"chat:{user.id}", CHAT_PER_MIN, 60, "You're sending messages very fast. Wait a moment and try again.")
     if not body.content.strip() and not body.file_ids:
         raise HTTPException(400, "Type a message or attach a file.")
     if await _busy(db, conv.id):
@@ -158,6 +161,7 @@ async def send_message(conversation_id: int, body: SendIn, user: User = Depends(
 async def regenerate(conversation_id: int, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> StreamingResponse:
     """Replace the last assistant answer with a fresh one."""
     conv = await _own(db, user, conversation_id)
+    await ratelimit.enforce(f"chat:{user.id}", CHAT_PER_MIN, 60, "You're sending messages very fast. Wait a moment and try again.")
     if await _busy(db, conv.id):
         raise HTTPException(409, "Still answering. Wait for it to finish.")
     last = (await db.execute(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id.desc()))).scalars().first()
