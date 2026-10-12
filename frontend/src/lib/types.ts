@@ -112,3 +112,83 @@ export type ToolInfo = { name: string; description: string; side_effect: "read" 
 export type ModelTier = { tier: "chief" | "worker" | "cheap"; model: string; label: string };
 
 export type ApprovalsSummary = { hires: number; actions: number; total: number };
+
+export type TaskStatus = "backlog" | "todo" | "in_progress" | "review" | "done" | "blocked";
+export type TaskPriority = "low" | "medium" | "high" | "urgent";
+
+export type TaskRow = {
+  id: number;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  assignee_id: number | null;
+  assignee_name: string | null;
+  assignee_avatar: string | null;
+  goal_id: number | null;
+  goal_title: string | null;
+  created_by: string;
+  due_at: string | null;
+  result_summary: string;
+  conversation_id: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+  cost_usd: number;
+  comments?: number;
+  deliverables?: number;
+};
+
+export type GoalLink = { id: number | null; kind: "mission" | "goal" | "project"; title: string };
+
+export type TaskComment = { id: number; body: string; author_type: "agent" | "user"; author: string; avatar: string | null; created_at: string | null };
+
+export type Deliverable = {
+  id: number;
+  task_id: number | null;
+  kind: "markdown" | "file" | "link" | "dataset";
+  title: string;
+  agent_name: string | null;
+  agent_avatar: string | null;
+  created_at: string | null;
+  preview: string;
+  content?: string;
+};
+
+export type RunRow = {
+  id: number;
+  agent_id: number;
+  agent_name: string | null;
+  agent_avatar: string | null;
+  trigger: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "skipped";
+  task_id: number | null;
+  conversation_id: number | null;
+  created_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  cost_usd: number;
+  summary: string;
+  error: string | null;
+  steps: number;
+  step_list?: Step[];
+  note?: string;
+};
+
+export type TaskDetail = TaskRow & {
+  goal_chain: GoalLink[];
+  comment_list: TaskComment[];
+  deliverable_list: Deliverable[];
+  run_list: RunRow[];
+};
+
+export type Goal = {
+  id: number;
+  parent_id: number | null;
+  kind: "goal" | "project";
+  title: string;
+  description: string;
+  status: "active" | "done" | "dropped";
+  owner: string | null;
+  open_tasks: number;
+  done_tasks: number;
+};

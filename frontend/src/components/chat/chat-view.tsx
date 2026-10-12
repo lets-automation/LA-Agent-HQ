@@ -11,6 +11,7 @@ import { useChats } from "@/hooks/use-chats";
 import { useMe } from "@/hooks/use-me";
 import { api, ApiError, streamPost, type UploadedFile } from "@/lib/api";
 import type { ChatEvent, ChatMessage, Conversation } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { Composer } from "./composer";
 import { MessageBubble } from "./message";
 
@@ -68,7 +69,8 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
   // A reply still being written server-side (e.g. after a reload) -> poll until it completes.
   const serverBusy = !streaming && messages.some((m) => m.status === "streaming");
   const { data, error, isLoading } = useSWR<ConversationDetail>(convId ? `/api/conversations/${convId}` : null, {
-    refreshInterval: serverBusy ? 2000 : 0,
+    // Agents post reports/questions into chats in the background; poll gently to show them.
+    refreshInterval: serverBusy ? 2000 : streaming ? 0 : 10_000,
     revalidateOnFocus: false,
   });
 
@@ -199,7 +201,7 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
               </label>
               <select
                 id="chat-agent"
-                className={selectClass + " h-8 w-auto"}
+                className={cn(selectClass, "h-8 w-auto")}
                 value={picked?.id ?? ""}
                 onChange={(e) => setPickedAgent(Number(e.target.value) || null)}
               >

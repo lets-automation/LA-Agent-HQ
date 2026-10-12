@@ -1,10 +1,11 @@
-"""Test fixtures: in-memory SQLite (async), fake Redis, HTTP client. No real network or API calls."""
+"""Test fixtures: per-test SQLite file (async), fake Redis, HTTP client. No real network or API calls."""
 
 from __future__ import annotations
 
 import os
 import tempfile
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 40
 os.environ["ANTHROPIC_API_KEY"] = "test-key"
@@ -14,13 +15,13 @@ os.environ["FILES_DIR"] = tempfile.mkdtemp(prefix="hq-test-files-")
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine  # noqa: E402
-from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from app.api import auth as auth_api  # noqa: E402
 from app.db import session as db_session  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.llm import gateway  # noqa: E402
 from app.models import Role, User  # noqa: E402
+from app.runtime import queue  # noqa: E402
 from app.services import redis as redis_svc  # noqa: E402
 from app.services.auth import hash_password  # noqa: E402
 from app.services.seed import ensure_company, seed_agents  # noqa: E402
@@ -40,14 +41,17 @@ class FakeRedis:
 
 
 @pytest.fixture(autouse=True)
-async def engine() -> AsyncIterator[object]:
-    eng = create_async_engine("sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+async def engine(tmp_path: Path) -> AsyncIterator[object]:
+    # A file DB (not :memory:) so concurrent agent runs get their own connections, like Postgres in production.
+    eng = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}", connect_args={"timeout": 30})
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     db_session.set_engine(eng)
     redis_svc.set_redis(FakeRedis())  # type: ignore[arg-type]
     auth_api._attempts.clear()
     yield eng
+    await queue.wait_idle()  # background agent runs finish before the DB goes away
+    queue._drains.clear()
     await eng.dispose()
     redis_svc.set_redis(None)
 

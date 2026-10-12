@@ -30,6 +30,8 @@ class ToolContext:
     task_id: int | None = None
     conversation_id: int | None = None
     user_id: int | None = None
+    # True while the Board is reading this run live in a chat (then answer directly instead of report_to_board).
+    live_chat: bool = False
     emit: Emit = _no_emit
     # Inline chat cards produced during this run (persisted on the chat message).
     cards: list[dict[str, Any]] = field(default_factory=list)

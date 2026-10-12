@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 
 from app.db.session import sessionmaker
 from app.models import Agent, AgentStatus, InboxKind
+from app.runtime.queue import commit_and_wake
 from app.services.agents import AgentRuleError, AgentSpec, notify
 from app.services.hiring import propose
 from app.tools.base import Tool, ToolContext, ToolError, register
@@ -44,7 +45,7 @@ async def _hire(ctx: ToolContext, args: HireInput) -> str:
             hire = await propose(db, spec, args.reason, proposed_by_agent_id=ctx.agent_id, conversation_id=ctx.conversation_id)
         except AgentRuleError as exc:
             raise ToolError(f"Hire not submitted: {exc}") from exc
-        await db.commit()
+        await commit_and_wake(db)
         status, hire_id = hire.status.value, hire.id
     await ctx.card({"kind": "hire", "hire_id": hire_id, "title": f"Hire proposal: {args.name}"})
     if status == "approved":
@@ -70,7 +71,7 @@ async def _pause(ctx: ToolContext, args: PauseInput) -> str:
             raise ToolError("Only the Board can pause the Chief.")
         agent.status = AgentStatus.paused if args.paused else AgentStatus.active
         await notify(db, agent.id, InboxKind.message, f"You were {'paused' if args.paused else 'resumed'} by your manager: {args.reason}")
-        await db.commit()
+        await commit_and_wake(db)
     return f"{agent.name} is now {agent.status.value}."
 
 
@@ -89,7 +90,7 @@ async def _instructions(ctx: ToolContext, args: InstructionsInput) -> str:
             raise ToolError("Only the Board can change the Chief's instructions.")
         agent.system_prompt = args.system_prompt.strip()
         await notify(db, agent.id, InboxKind.message, f"Your instructions were updated: {args.reason}")
-        await db.commit()
+        await commit_and_wake(db)
     return f"Updated {agent.name}'s instructions."
 
 

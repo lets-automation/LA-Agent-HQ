@@ -1,0 +1,130 @@
+"""Work: goal tree (mission -> goals -> projects), tasks, comments, deliverables, and agent runs."""
+
+from __future__ import annotations
+
+import enum
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import JSON, Enum, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import AwareDateTime, Base, TimestampMixin, utcnow
+
+
+class GoalKind(str, enum.Enum):
+    goal = "goal"
+    project = "project"
+
+
+class GoalStatus(str, enum.Enum):
+    active = "active"
+    done = "done"
+    dropped = "dropped"
+
+
+class Goal(TimestampMixin, Base):
+    """A goal (or a project under a goal). Roots sit directly under the company mission."""
+
+    __tablename__ = "goal"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("goal.id", ondelete="SET NULL"), index=True)
+    kind: Mapped[GoalKind] = mapped_column(Enum(GoalKind, native_enum=False, length=20), default=GoalKind.goal)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    owner_agent_id: Mapped[int | None] = mapped_column(ForeignKey("agent.id", ondelete="SET NULL"))
+    status: Mapped[GoalStatus] = mapped_column(Enum(GoalStatus, native_enum=False, length=20), default=GoalStatus.active)
+
+
+class TaskStatus(str, enum.Enum):
+    backlog = "backlog"
+    todo = "todo"
+    in_progress = "in_progress"
+    review = "review"
+    done = "done"
+    blocked = "blocked"
+
+
+class TaskPriority(str, enum.Enum):
+    low = "low"
+    medium = "medium"
+    high = "high"
+    urgent = "urgent"
+
+
+class Task(TimestampMixin, Base):
+    __tablename__ = "task"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    goal_id: Mapped[int | None] = mapped_column(ForeignKey("goal.id", ondelete="SET NULL"), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, default="")
+    assignee_agent_id: Mapped[int | None] = mapped_column(ForeignKey("agent.id", ondelete="SET NULL"), index=True)
+    # "user:<id>" | "agent:<id>"
+    created_by: Mapped[str] = mapped_column(String(40))
+    status: Mapped[TaskStatus] = mapped_column(Enum(TaskStatus, native_enum=False, length=20), default=TaskStatus.todo, index=True)
+    priority: Mapped[TaskPriority] = mapped_column(Enum(TaskPriority, native_enum=False, length=20), default=TaskPriority.medium)
+    due_at: Mapped[datetime | None] = mapped_column(AwareDateTime())
+    result_summary: Mapped[str] = mapped_column(Text, default="")
+    # Chat the request came from: the Chief reports results back there.
+    conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversation.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow, onupdate=utcnow)
+
+
+class TaskComment(TimestampMixin, Base):
+    __tablename__ = "task_comment"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("task.id", ondelete="CASCADE"), index=True)
+    author_type: Mapped[str] = mapped_column(String(10))  # agent | user
+    author_id: Mapped[int] = mapped_column(Integer)
+    body: Mapped[str] = mapped_column(Text)
+
+
+class DeliverableKind(str, enum.Enum):
+    markdown = "markdown"
+    file = "file"
+    link = "link"
+    dataset = "dataset"
+
+
+class Deliverable(TimestampMixin, Base):
+    __tablename__ = "deliverable"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("task.id", ondelete="SET NULL"), index=True)
+    agent_id: Mapped[int | None] = mapped_column(ForeignKey("agent.id", ondelete="SET NULL"), index=True)
+    kind: Mapped[DeliverableKind] = mapped_column(Enum(DeliverableKind, native_enum=False, length=20))
+    title: Mapped[str] = mapped_column(String(300))
+    # markdown text / URL / CSV text for datasets; files use `path` (relative to FILES_DIR)
+    content: Mapped[str] = mapped_column(Text, default="")
+    path: Mapped[str | None] = mapped_column(String(500))
+
+
+class RunStatus(str, enum.Enum):
+    queued = "queued"
+    running = "running"
+    succeeded = "succeeded"
+    failed = "failed"
+    skipped = "skipped"
+
+
+class Run(TimestampMixin, Base):
+    """One agent work session: a chat turn, a task, an inbox check, a scheduled duty."""
+
+    __tablename__ = "run"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agent.id", ondelete="CASCADE"), index=True)
+    trigger: Mapped[str] = mapped_column(String(20))  # chat | task | inbox | heartbeat | duty | manual
+    status: Mapped[RunStatus] = mapped_column(Enum(RunStatus, native_enum=False, length=20), default=RunStatus.queued, index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("task.id", ondelete="SET NULL"), index=True)
+    conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversation.id", ondelete="SET NULL"))
+    note: Mapped[str] = mapped_column(Text, default="")  # why it was queued (duty instruction, manual request…)
+    started_at: Mapped[datetime | None] = mapped_column(AwareDateTime())
+    finished_at: Mapped[datetime | None] = mapped_column(AwareDateTime())
+    steps_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    error: Mapped[str | None] = mapped_column(Text)

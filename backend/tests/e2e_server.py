@@ -28,7 +28,18 @@ from app.db.session import get_engine, sessionmaker  # noqa: E402
 from app.llm import gateway  # noqa: E402
 from app.models import Role  # noqa: E402
 from app.services.auth import add_user  # noqa: E402
-from tests.fakes import FakeAnthropic, reply, search, text, tool  # noqa: E402
+from tests.fakes import (  # noqa: E402
+    FakeAnthropic,
+    agent_of,
+    chief_reviewer,
+    is_tool_result_turn,
+    last_user_text,
+    reply,
+    search,
+    text,
+    tool,
+    worker,
+)
 
 EMAIL, PASSWORD = "e2e@example.com", "e2e-password-123"
 
@@ -45,35 +56,38 @@ HIRE = {
 }
 
 
-def last_user_text(messages: list[dict[str, Any]]) -> str:
-    for m in reversed(messages):
-        if m["role"] == "user" and isinstance(m["content"], list):
-            texts = [b["text"] for b in m["content"] if isinstance(b, dict) and b.get("type") == "text"]
-            if texts:
-                return "\n".join(texts)
-        elif m["role"] == "user" and isinstance(m["content"], str):
-            return m["content"]
-    return ""
-
-
 class E2EClaude(FakeAnthropic):
-    """Answers from the conversation instead of a fixed script."""
+    """Answers like the real team would, from the agent and the conversation (no fixed script)."""
 
-    def _stream(self, **kwargs: Any) -> Any:
-        if not self.replies:
-            self.replies.append(self.respond(kwargs))
-        return super()._stream(**kwargs)
+    def __init__(self) -> None:
+        super().__init__()
+        self.respond_as("Research Analyst", worker("Top 10 diamond companies in Surat"))
+        self.respond_as("Sales Writer", worker("Outreach drafts for 3 diamond companies"))
 
-    def respond(self, kwargs: dict[str, Any]) -> dict[str, Any]:
-        msgs = kwargs["messages"]
-        if msgs and msgs[-1]["role"] == "user" and isinstance(msgs[-1]["content"], list) and msgs[-1]["content"] and \
-                isinstance(msgs[-1]["content"][0], dict) and msgs[-1]["content"][0].get("type") == "tool_result":  # fmt: skip
-            return reply(text("Done."))
-        said = last_user_text(msgs)
-        if "Title for a chat" in said:
+    def _next(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        if "Title for a chat" in last_user_text(kwargs):
             return reply(text("Weekly growth plan"), input_tokens=50, output_tokens=5)
+        if agent_of(kwargs) == "Chief":
+            return self.chief(kwargs)
+        return super()._next(kwargs)
+
+    def chief(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        said = last_user_text(kwargs)
+        if "New items in your inbox" in said or (is_tool_result_turn(kwargs) and self._in_inbox_run(kwargs)):
+            return chief_reviewer(kwargs)
+        if is_tool_result_turn(kwargs):
+            return reply(text("Done — I've delegated it and will report back here when the results are in."))
         if "competitor" in said.lower():
             return reply(text("Nobody covers this today, so I'm proposing a hire."), tool("hire_agent", HIRE))
+        if "diamond" in said.lower():
+            return reply(
+                text("I'll split this into research and outreach."),
+                tool("goal_create", {"title": "Win diamond-sector clients", "kind": "goal"}),
+                tool("task_create", {"title": "Research top 10 diamond companies in Surat", "description": "Table with sources.",
+                                     "assignee": "Research Analyst", "goal_id": 1, "priority": "high"}),
+                tool("task_create", {"title": "Draft outreach for 3 of them", "description": "Short WhatsApp drafts.",
+                                     "assignee": "Sales Writer", "goal_id": 1}),
+            )  # fmt: skip
         if "price" in said.lower():
             quoted = "49999" if "49999" in said else "unknown"
             return reply(text(f"Our setup price in the attached file is **₹{quoted}**."))
@@ -85,6 +99,11 @@ class E2EClaude(FakeAnthropic):
             ),
             web_searches=1,
         )
+
+    @staticmethod
+    def _in_inbox_run(kwargs: dict[str, Any]) -> bool:
+        first = kwargs["messages"][0]["content"]
+        return isinstance(first, str) and "New items in your inbox" in first
 
 
 async def setup() -> None:

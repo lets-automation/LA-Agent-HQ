@@ -21,7 +21,7 @@ export const EMPTY_SPEC: AgentSpec = {
   role_description: "",
   system_prompt: "",
   model: "worker",
-  tools: ["web_search", "web_fetch"],
+  tools: ["web_search", "web_fetch", "task_update", "task_comment", "task_list", "save_deliverable", "ask_board"],
   heartbeat_cron: null,
   monthly_budget_usd: 10,
   manager_id: null,

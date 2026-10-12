@@ -139,7 +139,6 @@ async def record_usage(model: str, usage: Any, meta: CallMeta) -> LLMUsage:
     async with sessionmaker()() as db:
         db.add(row)
         await db.commit()
-        await db.refresh(row)
     log.info("llm call agent=%s purpose=%s model=%s in=%s out=%s cost=$%.4f",
              meta.agent_id, meta.purpose, model, row.input_tokens, row.output_tokens, row.cost_usd)  # fmt: skip
     return row

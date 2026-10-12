@@ -4,11 +4,13 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
-import { ArrowLeft, Brain, ListTodo, MessageSquarePlus, Pause, Pencil, Play, ScrollText, UserMinus } from "lucide-react";
+import { ArrowLeft, Brain, ListTodo, MessageSquarePlus, Pause, Pencil, Play, UserMinus } from "lucide-react";
 import { toast } from "sonner";
 import { AgentForm } from "@/components/agents/agent-form";
 import { AgentStatusBadge } from "@/components/agents/agent-status";
 import { Meter } from "@/components/budget/meter";
+import { RunList } from "@/components/runs/run-list";
+import { StatusPill } from "@/components/tasks/pills";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,7 +32,7 @@ import { useMe } from "@/hooks/use-me";
 import { api, ApiError } from "@/lib/api";
 import { describeCron } from "@/lib/cron";
 import { ago, usd } from "@/lib/format";
-import type { Agent, AgentSpec, Conversation } from "@/lib/types";
+import type { Agent, AgentSpec, Conversation, RunRow, TaskRow } from "@/lib/types";
 
 function Soon({ icon: Icon, text }: { icon: typeof Brain; text: string }) {
   return (
@@ -38,6 +40,25 @@ function Soon({ icon: Icon, text }: { icon: typeof Brain; text: string }) {
       <Icon className="size-6 text-muted-foreground" />
       <p className="mt-3 max-w-sm text-sm text-muted-foreground">{text}</p>
     </div>
+  );
+}
+
+function AgentTasks({ agentId }: { agentId: number }) {
+  const { data: tasks } = useSWR<TaskRow[]>(`/api/tasks?assignee_id=${agentId}`, { refreshInterval: 15_000 });
+  if (!tasks) return <Skeleton className="h-32 w-full rounded-xl" />;
+  if (tasks.length === 0) return <Soon icon={ListTodo} text="No tasks assigned yet." />;
+  return (
+    <ul className="divide-y rounded-xl border">
+      {tasks.map((t) => (
+        <li key={t.id}>
+          <Link href={`/tasks/${t.id}`} className="flex items-center gap-3 p-3 text-sm hover:bg-muted/40">
+            <span className="min-w-0 flex-1 truncate font-medium">{t.title}</span>
+            <span className="hidden text-xs text-muted-foreground sm:inline">{ago(t.updated_at)}</span>
+            <StatusPill status={t.status} />
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -50,6 +71,7 @@ export default function AgentProfilePage() {
   const { mutate: refreshList } = useAgents();
   const { data: catalog } = useToolCatalog();
   const { data: chats, mutate: refreshChats } = useChats();
+  const { data: runs } = useSWR<RunRow[]>(`/api/runs?agent_id=${id}&limit=50`, { refreshInterval: 10_000 });
   const [editing, setEditing] = useState(false);
   const [retiring, setRetiring] = useState(false);
   const [prompt, setPrompt] = useState<string | null>(null);
@@ -272,10 +294,10 @@ export default function AgentProfilePage() {
           <Soon icon={Brain} text="Notes this agent saves for itself (lessons, preferences, facts) will appear here once memory is switched on." />
         </TabsContent>
         <TabsContent value="tasks" className="mt-4">
-          <Soon icon={ListTodo} text="Tasks assigned to this agent will appear here." />
+          <AgentTasks agentId={agent.id} />
         </TabsContent>
         <TabsContent value="runs" className="mt-4">
-          <Soon icon={ScrollText} text="Every run (heartbeat, task, chat) with its full step log will appear here." />
+          <RunList runs={runs} />
         </TabsContent>
 
         <TabsContent value="chat" className="mt-4 space-y-3">

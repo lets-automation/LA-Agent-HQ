@@ -160,8 +160,9 @@ async def create_agent(db: AsyncSession, spec: AgentSpec, created_by: str) -> Ag
 
 
 async def notify(db: AsyncSession, agent_id: int, kind: InboxKind, body: str, ref_id: int | None = None) -> InboxItem:
-    """Drop an item in an agent's inbox (caller commits)."""
+    """Drop an item in an agent's inbox. The agent is woken after the caller's `commit_and_wake(db)`."""
     item = InboxItem(agent_id=agent_id, kind=kind, body=body, ref_id=ref_id)
     db.add(item)
     await db.flush()
+    db.info.setdefault("wake", set()).add(agent_id)
     return item

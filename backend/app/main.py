@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 import app.tools.all  # noqa: F401  (populate the tool registry)
-from app.api import agents, approvals, auth, budget, chats, company, files, health, hires
+from app.api import agents, approvals, auth, budget, chats, company, files, health, hires, tasks
 from app.config import get_settings
 from app.db.session import sessionmaker
 from app.services.seed import ensure_company, seed_agents
@@ -50,7 +50,7 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     app.include_router(health.router)
-    for module in (auth, chats, files, budget, company, agents, hires, approvals):
+    for module in (auth, chats, files, budget, company, agents, hires, approvals, tasks):
         app.include_router(module.router)
     return app
 

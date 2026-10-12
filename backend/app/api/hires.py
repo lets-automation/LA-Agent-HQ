@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import admin_user, current_user
 from app.db.session import get_db
 from app.models import Agent, HireRequest, HireStatus, User
+from app.runtime.queue import commit_and_wake
 from app.services import hiring
 from app.services.agents import AgentRuleError
 
@@ -69,7 +70,7 @@ async def approve(hire_id: int, body: ApproveIn, admin: User = Depends(admin_use
     except (AgentRuleError, ValueError) as exc:
         await db.rollback()
         raise HTTPException(400, str(exc)) from exc
-    await db.commit()
+    await commit_and_wake(db)
     return await hire_out(db, h)
 
 
@@ -80,5 +81,5 @@ async def reject(hire_id: int, body: RejectIn, admin: User = Depends(admin_user)
         await hiring.reject(db, h, user_id=admin.id, comment=body.comment)
     except AgentRuleError as exc:
         raise HTTPException(400, str(exc)) from exc
-    await db.commit()
+    await commit_and_wake(db)
     return await hire_out(db, h)

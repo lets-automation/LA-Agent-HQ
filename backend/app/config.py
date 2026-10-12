@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     max_tool_steps: int = 25
     max_hierarchy_depth: int = 3
     max_run_minutes: int = 10
+    # Runaway guard: an agent can't be queued more than this many (non-chat) runs per hour.
+    max_runs_per_hour: int = 30
+
+    # inline = agent runs execute as asyncio tasks in the API process (dev, tests);
+    # worker = runs go to the arq worker via Redis (docker compose sets this).
+    run_mode: str = "inline"
 
     company_name: str = "Lets Automation"
     timezone: str = "Asia/Kolkata"

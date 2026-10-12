@@ -6,10 +6,10 @@ import enum
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Enum, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Enum, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin
+from app.db.base import AwareDateTime, Base, TimestampMixin
 
 
 class AgentStatus(str, enum.Enum):
@@ -40,4 +40,4 @@ class Agent(TimestampMixin, Base):
     avatar: Mapped[str] = mapped_column(String(16), default="🤖")
     # "seed" | "human:<user_id>" | "agent:<agent_id>"
     created_by: Mapped[str] = mapped_column(String(40), default="human")
-    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_at: Mapped[datetime | None] = mapped_column(AwareDateTime())

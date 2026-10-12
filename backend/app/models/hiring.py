@@ -6,10 +6,10 @@ import enum
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin
+from app.db.base import AwareDateTime, Base, TimestampMixin
 
 
 class HireStatus(str, enum.Enum):
@@ -29,7 +29,7 @@ class HireRequest(TimestampMixin, Base):
     reason: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[HireStatus] = mapped_column(Enum(HireStatus, native_enum=False, length=20), default=HireStatus.pending, index=True)
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(AwareDateTime())
     comment: Mapped[str] = mapped_column(Text, default="")
     agent_id: Mapped[int | None] = mapped_column(ForeignKey("agent.id", ondelete="SET NULL"))  # the hired agent
     conversation_id: Mapped[int | None] = mapped_column(Integer)  # chat where the proposal card was shown

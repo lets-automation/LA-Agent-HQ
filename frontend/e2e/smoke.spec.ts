@@ -121,3 +121,35 @@ test("the Chief proposes a hire, the Board approves, the agent joins the org cha
   await expect(page.getByRole("textbox", { name: "Instructions" })).toHaveValue(/track competitor AI agencies/);
   await page.screenshot({ path: `${SHOTS}/09-profile.png` });
 });
+
+test("delegation: tasks are created, executed and reported back with deliverables", async ({ page }) => {
+  test.setTimeout(90_000);
+  await login(page);
+  await page.getByRole("button", { name: /top 10 diamond companies/ }).click();
+  const main = page.locator("main");
+  await expect(main.getByText("Task created").first()).toBeVisible();
+  await expect(main.getByRole("link", { name: /Research top 10 diamond companies/ })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/10-delegated.png` });
+
+  // The specialists work in the background; the Chief reviews and reports back into this chat.
+  await expect(main.getByText("Both tasks are done").first()).toBeVisible({ timeout: 45_000 });
+  await expect(main.getByText("Deliverable ready").first()).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/11-report.png` });
+
+  await main.getByRole("link", { name: "Top 10 diamond companies in Surat", exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "Top 10 diamond companies in Surat" }).first()).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Kiran Gems" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Word" })).toHaveAttribute("href", /format=docx/);
+
+  await page.getByRole("link", { name: "Tasks" }).first().click();
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  const done = page.getByLabel("Done column");
+  await expect(done.getByRole("link", { name: /Research top 10 diamond/ })).toBeVisible();
+  await expect(done.getByRole("link", { name: /Draft outreach/ })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/12-kanban.png` });
+
+  await done.getByRole("link", { name: /Research top 10 diamond/ }).click();
+  await expect(page.getByLabel("Goal chain")).toContainText("Win diamond-sector clients");
+  await expect(page.getByRole("heading", { name: "Result" })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/13-task.png`, fullPage: true });
+});

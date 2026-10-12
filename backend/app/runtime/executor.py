@@ -33,7 +33,7 @@ async def execute_tool(ctx: ToolContext, name: str, raw_input: Any) -> tuple[str
     try:
         return await tool.handler(ctx, args), False, summary
     except ToolError as exc:
-        return str(exc), True, f"{summary} (failed)"
+        return str(exc), True, f"{name} failed: {str(exc)[:120]}"
     except Exception:  # noqa: BLE001 — never crash the run on a tool bug
         log.exception("tool %s crashed", name)
-        return f"{name} failed due to an internal error.", True, f"{summary} (failed)"
+        return f"{name} failed due to an internal error.", True, f"{name} failed (internal error)"

@@ -18,7 +18,7 @@ from app.db.base import utcnow
 from app.db.session import sessionmaker
 from app.llm import gateway
 from app.llm.gateway import CallMeta, LLMError
-from app.models import Agent, Company, Conversation, Message, Role, UploadedFile, User
+from app.models import Agent, Company, Conversation, Message, Role, Run, RunStatus, UploadedFile, User
 from app.runtime.agent_loop import run_loop
 from app.runtime.context import build_system
 from app.services import files as files_svc
@@ -99,6 +99,11 @@ async def run_turn(conversation_id: int, user_message_id: int, assistant_message
         assert user is not None
         user_id = user.id
         who = f"You are chatting with {user.name} ({'admin, the Board' if user.role == Role.admin else 'staff member'})."
+        run = Run(agent_id=agent.id, trigger="chat", status=RunStatus.running, conversation_id=conversation_id, started_at=utcnow())
+        db.add(run)
+        agent.last_run_at = run.started_at
+        await db.commit()
+        run_id = run.id
 
     buffer: list[str] = []
     steps: dict[str, dict[str, Any]] = {}
@@ -123,7 +128,7 @@ async def run_turn(conversation_id: int, user_message_id: int, assistant_message
             last_flush = time.monotonic()
             await flush()
 
-    ctx = ToolContext(agent_id=agent.id, conversation_id=conversation_id, user_id=user_id, emit=relay)
+    ctx = ToolContext(agent_id=agent.id, run_id=run_id, conversation_id=conversation_id, user_id=user_id, emit=relay, live_chat=True)
     system = build_system(agent, company, [who])
     result = await run_loop(ctx, model=agent.model, system=system, messages=messages, tools=tools_for(agent.tools, agent.model))
 
@@ -137,7 +142,13 @@ async def run_turn(conversation_id: int, user_message_id: int, assistant_message
         m.cost_usd = round(result.cost_usd, 6)
         m.status = "error" if result.error and not m.content else "complete"
         m.error = result.error
+        m.run_id = run_id
         conv.updated_at = utcnow()
+        run = await db.get(Run, run_id)
+        if run is not None:
+            run.status = RunStatus.failed if m.status == "error" else RunStatus.succeeded
+            run.steps_json, run.cost_usd, run.summary, run.error = m.steps, m.cost_usd, m.content[:4000], result.error
+            run.finished_at = utcnow()
         await db.commit()
         await db.refresh(m)
         payload = message_out(m)
