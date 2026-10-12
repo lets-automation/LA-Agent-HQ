@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import AsyncIterator
 
 os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 40
 os.environ["ANTHROPIC_API_KEY"] = "test-key"
 os.environ["ALLOWED_ORIGINS"] = "http://testserver,http://localhost:3000"
+os.environ["FILES_DIR"] = tempfile.mkdtemp(prefix="hq-test-files-")
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
@@ -17,9 +19,12 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from app.api import auth as auth_api  # noqa: E402
 from app.db import session as db_session  # noqa: E402
 from app.db.base import Base  # noqa: E402
+from app.llm import gateway  # noqa: E402
 from app.models import Role, User  # noqa: E402
 from app.services import redis as redis_svc  # noqa: E402
 from app.services.auth import hash_password  # noqa: E402
+from app.services.seed import ensure_company, seed_agents  # noqa: E402
+from tests.fakes import FakeAnthropic  # noqa: E402
 
 PASSWORD = "correct-horse-battery"
 
@@ -45,6 +50,21 @@ async def engine() -> AsyncIterator[object]:
     yield eng
     await eng.dispose()
     redis_svc.set_redis(None)
+
+
+@pytest.fixture(autouse=True)
+def llm() -> FakeAnthropic:
+    """Every test gets a scripted fake Claude client (never the real API)."""
+    fake = FakeAnthropic()
+    gateway.set_client(fake)
+    return fake
+
+
+@pytest.fixture()
+async def company(db: AsyncSession) -> None:
+    """Company row + starter agents from config/company_template.yaml."""
+    await ensure_company(db)
+    await seed_agents(db)
 
 
 @pytest.fixture()

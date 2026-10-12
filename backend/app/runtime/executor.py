@@ -1,0 +1,38 @@
+"""Runs one client-side tool call: validate input, enforce the agent's allowlist, call the handler."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from pydantic import ValidationError
+
+from app.db.session import sessionmaker
+from app.models import Agent
+from app.tools.base import REGISTRY, ToolContext, ToolError
+
+log = logging.getLogger(__name__)
+
+
+async def execute_tool(ctx: ToolContext, name: str, raw_input: Any) -> tuple[str, bool, str]:
+    """Returns (result text for the model, is_error, status line for the UI)."""
+    tool = REGISTRY.get(name)
+    if tool is None:
+        return f"Unknown tool: {name}", True, f"Unknown tool {name}"
+    async with sessionmaker()() as db:
+        agent = await db.get(Agent, ctx.agent_id)
+    if agent is None or name not in agent.tools:
+        return f"You are not allowed to use {name}.", True, f"{name} not allowed"
+    try:
+        args = tool.input_model.model_validate(raw_input if isinstance(raw_input, dict) else {})
+    except ValidationError as exc:
+        errors = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        return f"Invalid input for {name}: {errors}", True, f"{name}: invalid input"
+    summary = tool.status(args) or f"Used {name}"
+    try:
+        return await tool.handler(ctx, args), False, summary
+    except ToolError as exc:
+        return str(exc), True, f"{summary} (failed)"
+    except Exception:  # noqa: BLE001 — never crash the run on a tool bug
+        log.exception("tool %s crashed", name)
+        return f"{name} failed due to an internal error.", True, f"{summary} (failed)"

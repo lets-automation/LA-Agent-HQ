@@ -49,6 +49,11 @@
 }
 
 :root {
+  /* Data-viz tokens (validated: dataviz palette, light surface #fff) */
+  --chart-series: #2a78d6;
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-critical: #d03b3b;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -84,6 +89,8 @@
 }
 
 .dark {
+  /* Data-viz tokens (validated against the dark surface) */
+  --chart-series: #3987e5;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
@@ -126,5 +133,63 @@
   }
   html {
     @apply font-sans;
+  }
+}
+/* Markdown inside chat messages and deliverables (no typography plugin needed). */
+@layer components {
+  .prose-chat {
+    @apply text-[15px] leading-7 break-words;
+  }
+  .prose-chat > :first-child {
+    @apply mt-0;
+  }
+  .prose-chat > :last-child {
+    @apply mb-0;
+  }
+  .prose-chat p {
+    @apply my-3;
+  }
+  .prose-chat h1 {
+    @apply mt-6 mb-3 text-xl font-semibold;
+  }
+  .prose-chat h2 {
+    @apply mt-6 mb-2 text-lg font-semibold;
+  }
+  .prose-chat h3,
+  .prose-chat h4 {
+    @apply mt-5 mb-2 font-semibold;
+  }
+  .prose-chat ul {
+    @apply my-3 list-disc pl-6;
+  }
+  .prose-chat ol {
+    @apply my-3 list-decimal pl-6;
+  }
+  .prose-chat li {
+    @apply my-1;
+  }
+  .prose-chat li > p {
+    @apply my-1;
+  }
+  .prose-chat blockquote {
+    @apply my-3 border-l-2 pl-4 text-muted-foreground;
+  }
+  .prose-chat hr {
+    @apply my-6 border-border;
+  }
+  .prose-chat :not(pre) > code {
+    @apply rounded-md bg-muted px-1.5 py-0.5 font-mono text-[0.85em];
+  }
+  .prose-chat pre code {
+    @apply bg-transparent p-0 font-mono;
+  }
+  .prose-chat th {
+    @apply border-b bg-muted/60 px-3 py-2 text-left font-medium;
+  }
+  .prose-chat td {
+    @apply border-b px-3 py-2 align-top;
+  }
+  .prose-chat tr:last-child td {
+    @apply border-b-0;
   }
 }

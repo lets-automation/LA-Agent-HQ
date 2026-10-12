@@ -1,0 +1,52 @@
+"""Upload files into chats (text is extracted for the model) and download them again."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import current_user
+from app.db.session import get_db
+from app.models import Role, UploadedFile, User
+from app.services import files as files_svc
+
+router = APIRouter(prefix="/api/files", tags=["files"])
+
+
+class FileOut(BaseModel):
+    id: int
+    filename: str
+    mime: str
+    size: int
+    has_text: bool
+
+
+@router.post("", response_model=FileOut, status_code=201)
+async def upload(file: UploadFile, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> FileOut:
+    filename = (file.filename or "file").replace("\\", "/").split("/")[-1][:255]
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "That file is empty.")
+    try:
+        rel = files_svc.store(filename, data)
+    except files_svc.FileRejected as exc:
+        raise HTTPException(400, str(exc)) from exc
+    mime = files_svc.guess_mime(filename, file.content_type)
+    text = None if mime in files_svc.IMAGE_TYPES else files_svc.extract_text(filename, data)
+    if mime not in files_svc.IMAGE_TYPES and not text:
+        raise HTTPException(400, f"Couldn't read any text from {filename}. If it's a scanned PDF, upload images of the pages instead.")
+    row = UploadedFile(user_id=user.id, filename=filename, mime=mime, size=len(data), path=rel, text=text)
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return FileOut(id=row.id, filename=row.filename, mime=row.mime, size=row.size, has_text=bool(row.text))
+
+
+@router.get("/{file_id}")
+async def download(file_id: int, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> FileResponse:
+    row = await db.get(UploadedFile, file_id)
+    if row is None or (row.user_id != user.id and user.role != Role.admin):
+        raise HTTPException(404, "File not found.")
+    return FileResponse(files_svc.resolve(row.path), media_type=row.mime, filename=row.filename)

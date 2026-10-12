@@ -1,0 +1,82 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const EMAIL = "e2e@example.com";
+const PASSWORD = "e2e-password-123";
+const SHOTS = "test-results/screens";
+
+/** Minimal valid one-page PDF containing `line` (mirrors backend/tests/pdf.py). */
+function makePdf(line: string): Buffer {
+  const stream = `BT /F1 14 Tf 20 100 Td (${line}) Tj ET`;
+  const objs = [
+    "<</Type/Catalog/Pages 2 0 R>>",
+    "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 144]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+    `<</Length ${stream.length}>>stream\n${stream}\nendstream`,
+    "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objs.forEach((body, i) => {
+    offsets.push(out.length);
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  out += offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
+  out += `trailer<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
+async function login(page: Page) {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login/);
+  await page.getByLabel("Email").fill(EMAIL);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await expect(page.getByRole("heading", { name: /good to see you/i })).toBeVisible();
+}
+
+test("chat with the Chief, upload a PDF, see the cost on the Budget page", async ({ page }) => {
+  await login(page);
+  await page.screenshot({ path: `${SHOTS}/01-home.png` });
+
+  // Start a chat from a suggestion: streams Markdown (table + code) and shows the web-search step.
+  await page.getByRole("button", { name: /Plan this week's goals/ }).click();
+  await expect(page).toHaveURL(/\/c\/\d+$/);
+  const answer = page.locator("main");
+  await expect(answer.getByRole("cell", { name: "Textile leads" })).toBeVisible();
+  await expect(answer.locator("pre code")).toContainText("hello from the Chief");
+  await expect(answer.getByRole("button", { name: /1 action/ })).toBeVisible();
+  // The sidebar picks up the generated title.
+  await expect(page.getByRole("link", { name: "Weekly growth plan" })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/02-chat.png` });
+
+  // Upload a PDF and ask about it.
+  await page.locator('input[type="file"]').setInputFiles({ name: "pricing.pdf", mimeType: "application/pdf", buffer: makePdf("Our setup price is 49999 rupees") });
+  await expect(page.getByText("pricing.pdf").first()).toBeVisible();
+  await page.getByPlaceholder(/Message Chief/).fill("What is our setup price?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(answer.getByText("₹49999")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/03-pdf.png` });
+
+  // Rename the chat from the sidebar.
+  await page.getByRole("button", { name: "Options for Weekly growth plan" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await page.getByLabel("Chat title").fill("Textile push");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("link", { name: "Textile push" })).toBeVisible();
+
+  // Budget page shows the spend from these calls.
+  await page.getByRole("link", { name: "Budget" }).click();
+  await expect(page.getByRole("heading", { name: "Budget" })).toBeVisible();
+  await expect(page.getByText(/AI calls/)).toBeVisible();
+  await expect(page.getByRole("cell", { name: "claude-opus-5-5" })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/04-budget.png`, fullPage: true });
+
+  // Dark mode + mobile layout render.
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Open menu" })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/05-mobile-dark.png` });
+});

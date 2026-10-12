@@ -34,12 +34,17 @@ cd ../frontend && npm install && npm run dev                # http://localhost:3
 ```
 
 ## Layout / conventions
-- `backend/app`: `main.py` (app factory, origin-check CSRF middleware, ensures the Company row), `config.py`, `db/` (async SQLAlchemy 2; aware-UTC `DateTime(timezone=True)`; naming convention for constraints), `models/`, `api/` (routers; `deps.current_user` / `admin_user`), `services/` (auth, redis), `worker.py` (arq; `heartbeat_tick` cron every minute). Later: `llm/`, `runtime/`, `tools/`, `rag/`.
+- `backend/app`: `main.py` (app factory, origin-check CSRF middleware, first-run setup: Company row + starter agents), `config.py`, `db/` (async SQLAlchemy 2; aware-UTC `DateTime(timezone=True)`; naming convention for constraints), `models/`, `api/` (routers; `deps.current_user` / `admin_user`), `services/` (auth, redis, files, seed), `worker.py` (arq; `heartbeat_tick` cron every minute). Later: `rag/`.
+- **LLM:** `llm/gateway.py` is the only caller of Claude: `stream()` / `complete()` check kill switch + company/agent monthly budget (refuse with `BudgetExceeded`), stream via `client.beta.messages.stream` (adaptive thinking, hidden; `output_config.effort` from `LLM_EFFORT`; `fallbacks: "default"` on Opus/Sonnet 5.5), then write an `LLMUsage` row with cost from `config/pricing.yaml` (`llm/pricing.py`). Errors become plain-language `LLMError`. Budget months are IST; **query DB timestamps with UTC bounds** (SQLite stores naive UTC).
+- **Runtime:** `runtime/agent_loop.run_loop` = manual tool loop (append-only history, all tool results in one user turn, `pause_turn` continuation, MAX_TOOL_STEPS / MAX_RUN_MINUTES). `runtime/executor.py` validates tool input (pydantic) + agent allowlist. `runtime/context.py` = cached stable system prefix + volatile tail. `runtime/chat.py` runs a chat turn as a background task (survives tab close, flushes partial text every 2 s) and relays events over SSE (`text`, `step`, `card`, `done`, `title`).
+- **Tools:** `tools/base.py` registry: `Tool(name, input_model, side_effect=read|write|external, handler, status)`; `web_search`/`web_fetch` are Anthropic server tools (`*_20260209` on Opus/Sonnet 5.x, basic versions otherwise). Agents list allowed tool names in `Agent.tools`.
+- **Config files:** `config/pricing.yaml` (USD/MTok + web search fee), `config/company_template.yaml` (starter agents: model tier, manager, heartbeat cron, duties, tools, prompts).
 - **Migrations:** Alembic (async env, `render_as_batch` so SQLite works too). Write migrations for every model change; `alembic check` must report no differences. Compose runs `alembic upgrade head` on api start.
 - **Auth:** bcrypt (passwords >72 bytes pre-hashed), server-side `user_session` rows (only SHA-256 of the token stored), httpOnly `hq_session` cookie, SameSite=Lax, Secure in production. Unsafe methods with a foreign `Origin` → 403 (`ALLOWED_ORIGINS`). Login limited to 10/min per IP (in-process).
 - **Frontend:** Next.js **16** (App Router, Turbopack). This version differs from older Next — read `frontend/node_modules/next/dist/docs/` before using an API (e.g. `middleware` is now `src/proxy.ts`). `cacheComponents` is off: the app is a client-rendered shell talking to FastAPI through `rewrites` (`/api/*` → `API_INTERNAL_URL`, baked at build). shadcn/ui uses **Base UI** (not Radix): triggers take a `render` prop, not `asChild`. `cn` comes from shadcn's `cn` package (via `@/lib/utils`).
 - UI: `components/shell/*` (sidebar, mobile Sheet, user menu with theme switch), `components/empty-state.tsx`, `hooks/use-me.tsx`, `lib/api.ts` (fetch wrapper → plain-language `ApiError`). Ctrl/Cmd+K = new chat.
-- Tests: backend pytest (`asyncio_mode=auto`), SQLite in-memory via `db.session.set_engine`, `FakeRedis`. Mock Anthropic in all tests.
+- Tests: backend pytest (`asyncio_mode=auto`), SQLite in-memory via `db.session.set_engine`, `FakeRedis`. Anthropic is always the scripted `tests/fakes.FakeAnthropic` (autouse `llm` fixture; `.script(reply(text(..), tool(..)))`, inspect `.calls`). `company` fixture seeds the starter agents.
+- UI smoke test: `cd frontend && npm run e2e` (Playwright; starts `backend/tests/e2e_server.py` on :8101 with a fake Claude + `next dev` on :3001 with `NEXT_DIST_DIR=.next-e2e`; screenshots in `frontend/test-results/screens/`).
 
 ## Defaults chosen
 - New folder `la-agent-hq/` (not replacing la-agent-office); Docker Desktop for local Postgres/Redis; phase-by-phase pace (founder's answers, 2026-10-12).
@@ -47,10 +52,12 @@ cd ../frontend && npm install && npm run dev                # http://localhost:3
 - Dev machine has Python 3.11; code targets ≥3.11, images use 3.12. Node 24.
 - Single `Company` row created on first start (name from `COMPANY_NAME`, default mission from spec).
 - Users get `active` flag (deactivate instead of delete).
+- Agent table + starter-company seeding arrived in Phase 1 (the Chief must exist to chat). Chats are private per user. Chat titles come from MODEL_CHEAP (falls back to the first words).
+- Uploads: pdf/docx/xlsx/csv/txt/md/json + images, max 20 MB; text is extracted at upload (capped at 200k chars, marked as truncated) and inlined into the user turn; images go as image blocks. Stored under `FILES_DIR/uploads/YYYY/MM/<random>`.
 
 ## Phase status
 - [x] **Phase 0 — Foundation**: monorepo, compose (postgres+pgvector, redis, api, worker, web), Alembic 0001, auth + users script, app shell (sidebar, dark mode, mobile drawer, empty states), `/health`. 14 backend tests; frontend lint + typecheck + production build pass.
-- [ ] Phase 1 — Chat with the Chief
+- [x] **Phase 1 — Chat with the Chief**: gateway (budget guard, usage ledger, pricing), streaming chat (SSE, Markdown/code/tables, steps, copy, regenerate, rename/delete), file upload with text extraction, Budget page (hero, daily chart, per agent/model), company settings API. 25 backend tests + Playwright smoke.
 - [ ] Phase 2 — Agents, Org chart, Hiring
 - [ ] Phase 3 — Goals, Tasks, Delegation
 - [ ] Phase 4 — Runtime: heartbeats, tools, approvals, live activity
@@ -61,5 +68,5 @@ cd ../frontend && npm install && npm run dev                # http://localhost:3
 
 ## Known issues / not yet verified
 - `docker compose up` not yet run on this machine (Docker Desktop being installed). Verified instead: migrations up/down/up + `alembic check` on SQLite, live login flow through the Next.js proxy, production build.
-- Playwright UI smoke test is planned for Phase 1 (with the chat screen).
+- `.env` on the dev machine still has the placeholder `ANTHROPIC_API_KEY`, so no real Claude call has been made yet; all LLM paths are verified with the fake client (unit + Playwright). First real call should confirm the request shape (`fallbacks`, `output_config.effort`, `web_search_20260209`).
 - Login rate limit is per-process memory; move to Redis when the API runs multiple workers.

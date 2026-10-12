@@ -1,0 +1,97 @@
+"""Tool registry primitives.
+
+A tool = name + description + pydantic input model (-> JSON schema) + side effect + async handler.
+`read` tools run freely; `write` tools change internal state (logged); `external` tools never run directly —
+the runtime turns them into an Approval for the Board (see `runtime/executor.py`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+SideEffect = Literal["read", "write", "external"]
+Emit = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+async def _no_emit(_event: dict[str, Any]) -> None:
+    return None
+
+
+@dataclass
+class ToolContext:
+    """What a tool handler knows about the run it is part of."""
+
+    agent_id: int
+    run_id: int | None = None
+    task_id: int | None = None
+    conversation_id: int | None = None
+    user_id: int | None = None
+    emit: Emit = _no_emit
+    # Inline chat cards produced during this run (persisted on the chat message).
+    cards: list[dict[str, Any]] = field(default_factory=list)
+
+    async def card(self, card: dict[str, Any]) -> None:
+        """Show an inline card in the chat (if this run is attached to one)."""
+        self.cards.append(card)
+        await self.emit({"type": "card", "card": card})
+
+
+class ToolError(Exception):
+    """A tool failed in an expected way; the message is returned to the model as an error result."""
+
+
+Handler = Callable[[ToolContext, Any], Awaitable[str]]
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    input_model: type[BaseModel]
+    side_effect: SideEffect
+    handler: Handler
+    # Short human status line for the UI, e.g. "Assigned task to Research Analyst".
+    status: Callable[[Any], str] = lambda _args: ""
+
+    def api_schema(self) -> dict[str, Any]:
+        schema = self.input_model.model_json_schema()
+        schema.pop("title", None)
+        for prop in schema.get("properties", {}).values():
+            prop.pop("title", None)
+        return {"name": self.name, "description": self.description, "input_schema": schema}
+
+
+REGISTRY: dict[str, Tool] = {}
+
+
+def register(tool: Tool) -> Tool:
+    REGISTRY[tool.name] = tool
+    return tool
+
+
+# Anthropic server tools (run on Anthropic's side; read-only).
+SERVER_TOOL_NAMES = ("web_search", "web_fetch")
+# The dynamic-filtering variants need a recent Opus/Sonnet; other models get the basic versions.
+_DYNAMIC_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-sonnet-5")
+
+
+def server_tool(name: str, model: str) -> dict[str, Any]:
+    dynamic = model in _DYNAMIC_MODELS or model.startswith("claude-fable")
+    if name == "web_search":
+        return {"type": "web_search_20260209" if dynamic else "web_search_20250305", "name": "web_search", "max_uses": 5}
+    return {"type": "web_fetch_20260209" if dynamic else "web_fetch_20250910", "name": "web_fetch", "max_uses": 5}
+
+
+def tools_for(allowed: list[str], model: str) -> list[dict[str, Any]]:
+    """API tool definitions for an agent, in a stable order (keeps the prompt-cache prefix stable)."""
+    out: list[dict[str, Any]] = []
+    for name in sorted(set(allowed)):
+        if name in SERVER_TOOL_NAMES:
+            out.append(server_tool(name, model))
+        elif name in REGISTRY:
+            out.append(REGISTRY[name].api_schema())
+    return out

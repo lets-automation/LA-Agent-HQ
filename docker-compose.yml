@@ -9,6 +9,7 @@ x-backend: &backend
   environment:
     DATABASE_URL: postgresql+asyncpg://hq:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/hq
     REDIS_URL: redis://redis:6379/0
+    FILES_DIR: /data/files
   volumes:
     - files:/data/files
   depends_on:

@@ -14,6 +14,10 @@ __pycache__/
 # Node / Next
 node_modules/
 .next/
+.next-e2e/
+.next-build/
+test-results/
+playwright-report/
 out/
 *.tsbuildinfo
 next-env.d.ts

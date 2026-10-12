@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot, MessageSquare, SquarePen } from "lucide-react";
+import { Bot, SquarePen } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
+import { ChatList } from "./chat-list";
 import { NAV } from "./nav";
 import { UserMenu } from "./user-menu";
 
@@ -33,13 +34,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       <ScrollArea className="mt-3 min-h-0 flex-1 px-3">
-        <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">Chats</p>
-        <div className="flex items-center gap-2 rounded-lg px-2 py-2 text-sm text-muted-foreground">
-          <MessageSquare className="size-4" /> No chats yet
-        </div>
-
-        <p className="mt-4 px-2 pb-1 text-xs font-medium text-muted-foreground">Company</p>
-        <nav className="flex flex-col gap-0.5 pb-3">
+        <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">Company</p>
+        <nav className="flex flex-col gap-0.5">
           {NAV.map((item) => {
             const active = pathname === item.href || pathname.startsWith(item.href + "/");
             const Icon = item.icon;
@@ -65,6 +61,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             );
           })}
         </nav>
+
+        <p className="mt-4 px-2 pb-1 text-xs font-medium text-muted-foreground">Chats</p>
+        <div className="pb-3">
+          <ChatList onNavigate={onNavigate} />
+        </div>
       </ScrollArea>
 
       <div className="border-t border-sidebar-border p-2">

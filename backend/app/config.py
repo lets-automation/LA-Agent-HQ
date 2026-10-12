@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import secrets
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -37,10 +38,32 @@ class Settings(BaseSettings):
     max_run_minutes: int = 10
 
     company_name: str = "Lets Automation"
+    timezone: str = "Asia/Kolkata"
+
+    # Where uploaded files and generated deliverables live (a Docker volume in compose).
+    files_dir: str = "../data/files"
+    max_upload_mb: int = 20
+    # Repo `config/` folder (pricing.yaml, company_template.yaml). Docker copies it to /app/config.
+    config_dir: str = ""
+
+    # Thinking depth for agent calls: low | medium | high | xhigh | max
+    llm_effort: str = "medium"
+    llm_max_tokens: int = 32000
 
     @property
     def is_production(self) -> bool:
         return self.app_env.lower() == "production"
+
+    @property
+    def config_path(self) -> Path:
+        """Directory holding pricing.yaml / company_template.yaml."""
+        if self.config_dir:
+            return Path(self.config_dir)
+        here = Path(__file__).resolve()
+        for parent in here.parents:  # repo root (dev) or /app (Docker)
+            if (parent / "config" / "pricing.yaml").exists():
+                return parent / "config"
+        return here.parents[2] / "config"
 
     @property
     def origins(self) -> set[str]:
