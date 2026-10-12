@@ -1,4 +1,4 @@
-import { Activity, BookOpen, Bot, KanbanSquare, Network, Settings, ShieldCheck, Wallet } from "lucide-react";
+import { Activity, BookOpen, Bot, Contact, KanbanSquare, Network, Settings, ShieldCheck, Wallet } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 export type NavItem = { href: string; label: string; icon: LucideIcon; badgeKey?: "approvals" };
@@ -7,6 +7,7 @@ export const NAV: NavItem[] = [
   { href: "/agents", label: "Agents", icon: Bot },
   { href: "/org", label: "Org chart", icon: Network },
   { href: "/tasks", label: "Tasks", icon: KanbanSquare },
+  { href: "/leads", label: "Leads", icon: Contact },
   { href: "/approvals", label: "Approvals", icon: ShieldCheck, badgeKey: "approvals" },
   { href: "/activity", label: "Activity", icon: Activity },
   { href: "/knowledge", label: "Knowledge", icon: BookOpen },

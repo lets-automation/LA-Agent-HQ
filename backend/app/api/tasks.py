@@ -289,16 +289,18 @@ async def get_deliverable(deliverable_id: int, _user: User = Depends(current_use
 
 
 @router.get("/deliverables/{deliverable_id}/download")
-async def download_deliverable(deliverable_id: int, format: str = Query(default="docx", pattern="^(md|docx|csv|xlsx)$"),
+async def download_deliverable(deliverable_id: int, format: str = Query(default="docx", pattern="^(md|docx|proposal|csv|xlsx)$"),
                                _user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> Response:  # fmt: skip
     d = await db.get(Deliverable, deliverable_id)
     if d is None:
         raise HTTPException(404, "Deliverable not found.")
     safe = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in d.title).strip()[:80] or f"deliverable-{d.id}"
-    if format == "docx":
+    if format in ("docx", "proposal"):  # proposal = Word with the company letterhead
         agent = await db.get(Agent, d.agent_id) if d.agent_id else None
-        data = export.markdown_to_docx(d.content, d.title, subtitle=f"Prepared by {agent.name if agent else 'LA Agent HQ'}")
-        mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        branded = format == "proposal"
+        subtitle = "Prepared by Lets Automation" if branded else f"Prepared by {agent.name if agent else 'LA Agent HQ'}"
+        data = export.markdown_to_docx(d.content, d.title, subtitle=subtitle, branded=branded)
+        mime, format = "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"
     elif format == "xlsx":
         if d.kind != DeliverableKind.dataset:
             raise HTTPException(400, "Only datasets can be downloaded as Excel.")

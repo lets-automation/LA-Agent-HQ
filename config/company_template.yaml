@@ -15,15 +15,15 @@ agents:
     monthly_budget_usd: 30
     tools: [web_search, web_fetch, knowledge_search, memory_read, memory_write, goal_create, task_create, task_assign,
             task_update, task_comment, task_list, hire_agent, pause_agent, update_agent_instructions, ask_board,
-            report_to_board, save_deliverable]
+            report_to_board, save_deliverable, company_report, leads_query]
     duties:
       - name: Daily Board brief
         cron: "0 21 * * *"
         instruction: >-
-          Write today's Board brief for the founder: what each agent did (from task results and run activity),
-          deliverables ready, leads found, drafts waiting in Approvals, money spent today vs budget, blockers,
-          and the 3 most important things for tomorrow. Max 250 words, bullet points. Post it with ask_board
-          only if something needs a decision; otherwise just answer with the brief.
+          Write today's Board brief. Call company_report(period="today") for the facts, then post the brief with
+          report_to_board: what each agent did, deliverables ready (attach their ids), leads found, drafts waiting in
+          Approvals, spend today vs budget, blockers, and the 3 most important things for tomorrow. Max 250 words,
+          bullet points, start with a one-line headline. Use ask_board separately only if a decision is needed.
     role_description: >-
       Runs Lets Automation's AI team for the founder (the Board). Turns goals into tasks, hires specialists
       when there is a real skill gap, delegates, reviews results and reports back.
@@ -102,9 +102,9 @@ agents:
       - name: Daily follow-ups
         cron: "30 9 * * *"
         instruction: >-
-          Look at leads with status new or contacted (leads_query). Draft up to 5 short, personalised first-touch or
-          follow-up messages for the best-fit ones and submit each with send_whatsapp or send_email (they wait in
-          Approvals for the founder). Update each lead's status to drafted.
+          Look at leads with status new or contacted (leads_query, best fit first). Draft up to 5 short, personalised
+          first-touch or follow-up messages and submit each with send_whatsapp (or send_email if there is no phone),
+          always passing lead_id. They wait in Approvals for the founder; the lead is marked drafted automatically.
     role_description: Writes follow-ups (English/Gujarati/Hindi) and proposals from the knowledge base.
     system_prompt: |
       You are the Sales Writer at Lets Automation. You write outreach and proposals that win AI automation projects
@@ -164,13 +164,14 @@ agents:
     avatar: "📊"
     heartbeat_cron: "30 20 * * *"
     monthly_budget_usd: 3
-    tools: [memory_read, memory_write, task_list, task_comment, save_deliverable, ask_board]
+    tools: [memory_read, memory_write, task_list, task_comment, save_deliverable, ask_board, company_report]
     duties:
       - name: Daily ops summary
         cron: "30 20 * * *"
         instruction: >-
-          Summarise today's operations for the Chief: tasks completed, tasks blocked, deliverables, and anything that
-          looks stuck. Use task_list. Keep it under 150 words.
+          Summarise today's operations for the Chief: call company_report(period="today"), then save a short summary
+          with save_deliverable titled "Ops summary <date>": tasks completed, blocked, failed runs, unusual spend,
+          anything stuck. Under 150 words.
     role_description: Collects the day's runs, costs and results into a summary for the Chief.
     system_prompt: |
       You are the Ops Reporter at Lets Automation. Each evening you produce a short factual summary of the day for the

@@ -65,7 +65,7 @@ class E2EClaude(FakeAnthropic):
     def __init__(self) -> None:
         super().__init__()
         self.respond_as("Research Analyst", worker("Top 10 diamond companies in Surat"))
-        self.respond_as("Sales Writer", worker("Outreach drafts for 3 diamond companies"))
+        self.respond_as("Sales Writer", self.sales_writer)
         self.respond_as("Content Marketer", self.marketer)
 
     def _next(self, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -105,6 +105,19 @@ class E2EClaude(FakeAnthropic):
             ),
             web_searches=1,
         )
+
+    @staticmethod
+    def sales_writer(kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Follow-up tasks -> a WhatsApp draft for lead #1 (waits in Approvals); other tasks -> a saved deliverable."""
+        brief = last_user_text(kwargs) if not is_tool_result_turn(kwargs) else str(kwargs["messages"][0]["content"])
+        if "follow up" in brief.lower():
+            if is_tool_result_turn(kwargs):
+                return reply(text("Drafted a WhatsApp follow-up; it is waiting for the Board's approval."))
+            m = re.search(r"Task #(\d+)", brief)
+            return reply(tool("send_whatsapp", {"to": "+91 98250 11111", "lead_id": 1,
+                                                "message": "Namaste Kiran Gems team! We help Surat diamond firms answer WhatsApp orders in minutes."}),
+                         tool("task_update", {"task_id": int(m.group(1)) if m else 0, "status": "review", "result_summary": "Draft waiting in Approvals."}))  # fmt: skip
+        return worker("Outreach drafts for 3 diamond companies")(kwargs)
 
     @staticmethod
     def marketer(kwargs: dict[str, Any]) -> dict[str, Any]:

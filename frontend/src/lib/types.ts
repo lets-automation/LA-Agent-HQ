@@ -240,3 +240,27 @@ export type ActivityEvent = {
   preview?: string;
   card?: Card;
 };
+
+export type LeadStatus = "new" | "drafted" | "contacted" | "replied" | "meeting" | "proposal_sent" | "won" | "lost";
+
+export type LeadRow = {
+  id: number;
+  company: string;
+  industry: string | null;
+  city: string | null;
+  website: string | null;
+  phone: string | null;
+  email: string | null;
+  source_url: string | null;
+  fit_score: number | null;
+  fit_reason: string | null;
+  notes: string | null;
+  status: LeadStatus;
+  created_by: string;
+  owner_user_id: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+  last_contacted_at: string | null;
+};
+
+export type LeadList = { leads: LeadRow[]; counts: Record<LeadStatus, number>; industries: string[]; cities: string[] };

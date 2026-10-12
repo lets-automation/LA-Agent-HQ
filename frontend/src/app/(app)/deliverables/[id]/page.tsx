@@ -86,6 +86,11 @@ export default function DeliverablePage() {
             <a href={`/api/deliverables/${d.id}/download?format=${d.kind === "dataset" ? "xlsx" : "docx"}`} className={buttonVariants()}>
               <Download /> {d.kind === "dataset" ? "Excel" : "Word"}
             </a>
+            {d.kind === "markdown" && (
+              <a href={`/api/deliverables/${d.id}/download?format=proposal`} className={buttonVariants({ variant: "outline" })} title="Word with the Lets Automation letterhead">
+                <Download /> Proposal
+              </a>
+            )}
             <a href={`/api/deliverables/${d.id}/download?format=${d.kind === "dataset" ? "csv" : "md"}`} className={cn(buttonVariants({ variant: "outline" }))}>
               {d.kind === "dataset" ? "CSV" : "Markdown"}
             </a>

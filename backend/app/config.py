@@ -47,6 +47,23 @@ class Settings(BaseSettings):
 
     # Optional webhook (Zapier/Make/your own) that publishes approved LinkedIn posts. Empty = post manually.
     linkedin_webhook_url: str = ""
+    # Your existing WhatsApp agent/API: approved messages are POSTed as {"to", "message", "lead_id"} with a Bearer token.
+    whatsapp_webhook_url: str = ""
+    whatsapp_webhook_token: str = ""
+    # SMTP for approved emails.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_starttls: bool = True
+
+    # Letterhead on exported proposals.
+    company_tagline: str = "AI & automation for Gujarat businesses"
+    company_address: str = "Surat, Gujarat"
+    company_phone: str = ""
+    company_email: str = ""
+    company_website: str = ""
 
     company_name: str = "Lets Automation"
     timezone: str = "Asia/Kolkata"

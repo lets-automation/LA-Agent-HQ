@@ -83,5 +83,6 @@ async def system(_user: User = Depends(current_user)) -> dict[str, Any]:
         "run_mode": s.run_mode,
         "timezone": s.timezone,
         "integrations": {"anthropic": bool(key) and not key.startswith("sk-ant-REPLACE"),
+                         "whatsapp": bool(s.whatsapp_webhook_url), "email_smtp": bool(s.smtp_host and s.smtp_from),
                          "linkedin_webhook": bool(s.linkedin_webhook_url)},
     }  # fmt: skip

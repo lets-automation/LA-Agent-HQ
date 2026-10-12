@@ -228,3 +228,38 @@ test("knowledge & memory: upload, search, company notes, lessons learned", async
   await expect(page.getByText("Add a sources column")).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/18-agent-memory.png` });
 });
+
+test("leads & outreach: CSV import, pipeline, WhatsApp draft waits for approval", async ({ page }) => {
+  await login(page);
+  await page.getByRole("link", { name: "Leads" }).click();
+  await expect(page.getByRole("heading", { name: "Leads" })).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "leads.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "Company Name,Sector,Location,Web,Mobile,Score\nKiran Gems,Diamond,Surat,kirangems.com,+91 98250 11111,8\nCity Hospital,Healthcare,Surat,,0261 2345678,7\nKiran Gems,Diamond,Surat,https://www.kirangems.com,,\n",
+    ),
+  });
+  await expect(page.getByText(/Imported 3 rows: 2 new/)).toBeVisible();
+  await expect(page.getByRole("cell", { name: /Kiran Gems/ }).first()).toBeVisible();
+  await page.getByRole("tab", { name: /^New/ }).click();
+  await expect(page.getByRole("tab", { name: /^New/ })).toHaveAttribute("aria-selected", "true");
+  await page.screenshot({ path: `${SHOTS}/19-leads.png` });
+
+  // The Sales Writer drafts a WhatsApp follow-up; nothing is sent until the Board approves.
+  const agents = (await (await page.request.get("/api/agents")).json()) as { id: number; name: string }[];
+  const writer = agents.find((a) => a.name === "Sales Writer")!;
+  await page.request.post("/api/tasks", {
+    data: { title: "Follow up with Kiran Gems on WhatsApp", assignee_id: writer.id },
+    headers: { Origin: "http://localhost:3001" },
+  });
+  await page.getByRole("tab", { name: /Draft waiting/ }).click();
+  await expect(page.getByRole("cell", { name: /Kiran Gems/ }).first()).toBeVisible({ timeout: 20_000 });
+
+  await page.getByRole("link", { name: /Approvals/ }).click();
+  await expect(page.getByText("Send WhatsApp message")).toBeVisible();
+  await expect(page.getByText(/Namaste Kiran Gems team/)).toBeVisible();
+  await page.getByRole("button", { name: "Approve" }).first().click();
+  await expect(page.getByText(/WhatsApp isn't connected/).first()).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/20-whatsapp-approved.png` });
+});

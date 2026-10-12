@@ -6,6 +6,7 @@ from app.models.chat import Conversation, Message, UploadedFile
 from app.models.core import DEFAULT_MISSION, Company, Role, User, UserSession
 from app.models.hiring import HireRequest, HireStatus, InboxItem, InboxKind
 from app.models.knowledge import DocStatus, KnowledgeChunk, KnowledgeDoc, Memory, MemoryScope
+from app.models.lead import Lead, LeadStatus
 from app.models.usage import LLMUsage
 from app.models.work import (
     Deliverable,
@@ -42,6 +43,8 @@ __all__ = [
     "KnowledgeChunk",
     "KnowledgeDoc",
     "LLMUsage",
+    "Lead",
+    "LeadStatus",
     "Memory",
     "MemoryScope",
     "Message",
