@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
-import { ArrowLeft, ChevronRight, MessageSquare, Send, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, ExternalLink, MessageSquare, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { selectClass } from "@/components/agents/agent-form";
 import { Markdown } from "@/components/chat/markdown";
@@ -111,6 +111,21 @@ export default function TaskPage() {
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_16rem]">
         <div className="min-w-0 space-y-6">
+          {task.links.length > 0 && (
+            <section className="flex flex-wrap gap-2" aria-label="Links">
+              {task.links.map((l) => (
+                <a
+                  key={l.url}
+                  href={l.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm hover:bg-muted"
+                >
+                  <ExternalLink className="size-3.5" /> {l.label}
+                </a>
+              ))}
+            </section>
+          )}
           {task.description && (
             <section className="rounded-2xl border p-4">
               <Markdown>{task.description}</Markdown>

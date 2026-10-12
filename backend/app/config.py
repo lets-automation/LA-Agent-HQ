@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_starttls: bool = True
 
+    # Claude Code bridge: a routine with an API trigger on YOUR claude.ai account (docs/claude-code-bridge.md).
+    routine_fire_url: str = ""
+    routine_fire_token: str = ""
+
     # Letterhead on exported proposals.
     company_tagline: str = "AI & automation for Gujarat businesses"
     company_address: str = "Surat, Gujarat"

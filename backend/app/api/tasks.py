@@ -88,7 +88,7 @@ def task_row(t: Task, agents: dict[int, Agent], users: dict[int, str], goals: di
         "id": t.id, "title": t.title, "description": t.description, "status": t.status.value, "priority": t.priority.value,
         "assignee_id": t.assignee_agent_id, "assignee_name": a.name if a else None, "assignee_avatar": a.avatar if a else None,
         "goal_id": t.goal_id, "goal_title": g.title if g else None, "created_by": _creator(t.created_by, agents, users),
-        "due_at": _iso(t.due_at), "result_summary": t.result_summary, "conversation_id": t.conversation_id,
+        "due_at": _iso(t.due_at), "result_summary": t.result_summary, "conversation_id": t.conversation_id, "links": t.links or [],
         "created_at": _iso(t.created_at), "updated_at": _iso(t.updated_at), **extra,
     }  # fmt: skip
 

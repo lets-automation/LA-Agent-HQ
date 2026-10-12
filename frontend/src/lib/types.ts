@@ -132,6 +132,7 @@ export type TaskRow = {
   due_at: string | null;
   result_summary: string;
   conversation_id: number | null;
+  links: { label: string; url: string }[];
   created_at: string | null;
   updated_at: string | null;
   cost_usd: number;

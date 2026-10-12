@@ -69,6 +69,8 @@ class Task(TimestampMixin, Base):
     result_summary: Mapped[str] = mapped_column(Text, default="")
     # Chat the request came from: the Chief reports results back there.
     conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversation.id", ondelete="SET NULL"))
+    # External work linked to the task, e.g. [{"label": "Claude Code session", "url": "https://claude.ai/code/…"}]
+    links: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow, onupdate=utcnow)
 
 
