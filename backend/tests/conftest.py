@@ -1,0 +1,86 @@
+"""Test fixtures: in-memory SQLite (async), fake Redis, HTTP client. No real network or API calls."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import AsyncIterator
+
+os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 40
+os.environ["ANTHROPIC_API_KEY"] = "test-key"
+os.environ["ALLOWED_ORIGINS"] = "http://testserver,http://localhost:3000"
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from app.api import auth as auth_api  # noqa: E402
+from app.db import session as db_session  # noqa: E402
+from app.db.base import Base  # noqa: E402
+from app.models import Role, User  # noqa: E402
+from app.services import redis as redis_svc  # noqa: E402
+from app.services.auth import hash_password  # noqa: E402
+
+PASSWORD = "correct-horse-battery"
+
+
+class FakeRedis:
+    def __init__(self, up: bool = True) -> None:
+        self.up = up
+
+    async def ping(self) -> bool:
+        if not self.up:
+            raise ConnectionError("down")
+        return True
+
+
+@pytest.fixture(autouse=True)
+async def engine() -> AsyncIterator[object]:
+    eng = create_async_engine("sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    async with eng.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    db_session.set_engine(eng)
+    redis_svc.set_redis(FakeRedis())  # type: ignore[arg-type]
+    auth_api._attempts.clear()
+    yield eng
+    await eng.dispose()
+    redis_svc.set_redis(None)
+
+
+@pytest.fixture()
+async def db() -> AsyncIterator[AsyncSession]:
+    async with db_session.sessionmaker()() as s:
+        yield s
+
+
+async def _make_user(db: AsyncSession, email: str, role: Role) -> User:
+    u = User(name=email.split("@")[0].title(), email=email, role=role, password_hash=hash_password(PASSWORD))
+    db.add(u)
+    await db.commit()
+    await db.refresh(u)
+    return u
+
+
+@pytest.fixture()
+async def admin(db: AsyncSession) -> User:
+    return await _make_user(db, "founder@example.com", Role.admin)
+
+
+@pytest.fixture()
+async def staff(db: AsyncSession) -> User:
+    return await _make_user(db, "sales@example.com", Role.staff)
+
+
+@pytest.fixture()
+async def client() -> AsyncIterator[httpx.AsyncClient]:
+    from app.main import create_app
+
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
+            yield c
+
+
+async def login(c: httpx.AsyncClient, email: str) -> httpx.Response:
+    return await c.post("/api/auth/login", json={"email": email, "password": PASSWORD})

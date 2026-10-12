@@ -1,0 +1,13 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+sqlalchemy[asyncio]>=2.0.36
+asyncpg>=0.30
+alembic>=1.14
+pydantic>=2.9
+pydantic-settings>=2.6
+email-validator>=2.2
+bcrypt>=4.2
+redis>=5.2
+arq>=0.26
+anthropic>=1.13
+pyyaml>=6
