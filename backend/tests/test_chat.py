@@ -196,3 +196,19 @@ async def test_company_settings_admin_only(client: httpx.AsyncClient, admin: Use
     await login(client, admin.email)
     r = await client.patch("/api/company", json={"monthly_budget_usd": 120, "paused": True}, headers=ORIGIN)
     assert r.status_code == 200 and r.json()["monthly_budget_usd"] == 120 and r.json()["paused"] is True
+
+
+def _api_error(status: int, message: str) -> Exception:
+    import anthropic
+    import httpx2
+
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+    response = httpx2.Response(status, json=body, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
+    return anthropic.BadRequestError(f"Error code: {status} - {body}", response=response, body=body)
+
+
+def test_out_of_credits_and_bad_requests_read_plainly() -> None:
+    credits = gateway._plain_error(_api_error(400, "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."))
+    assert str(credits).startswith("Your Anthropic account is out of API credits") and "Error code" not in str(credits)
+    other = gateway._plain_error(_api_error(400, "max_tokens: too large"))
+    assert str(other) == "Claude rejected the request: max_tokens: too large"

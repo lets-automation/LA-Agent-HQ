@@ -144,7 +144,19 @@ async def record_usage(model: str, usage: Any, meta: CallMeta) -> LLMUsage:
     return row
 
 
+def _api_message(exc: anthropic.APIStatusError) -> str:
+    """The human message inside an API error body (not the raw 'Error code: 400 - {...}' dump)."""
+    body = exc.body if isinstance(exc.body, dict) else {}
+    err = body.get("error") if isinstance(body.get("error"), dict) else body
+    return str(err.get("message") or exc.message)
+
+
 def _plain_error(exc: Exception) -> LLMError:
+    if isinstance(exc, anthropic.APIStatusError) and "credit balance" in _api_message(exc).lower():
+        return LLMError(
+            "Your Anthropic account is out of API credits. Add credits at console.anthropic.com → Settings → Billing, "
+            "then try again (no restart needed)."
+        )
     if isinstance(exc, anthropic.AuthenticationError):
         return LLMError("The Anthropic API key was rejected. Check ANTHROPIC_API_KEY in .env.")
     if isinstance(exc, anthropic.PermissionDeniedError):
@@ -152,7 +164,7 @@ def _plain_error(exc: Exception) -> LLMError:
     if isinstance(exc, anthropic.RateLimitError):
         return LLMError("Claude is rate-limiting us right now. Wait a minute and try again.")
     if isinstance(exc, anthropic.BadRequestError):
-        return LLMError(f"Claude rejected the request: {exc.message}")
+        return LLMError(f"Claude rejected the request: {_api_message(exc)}")
     if isinstance(exc, anthropic.APIStatusError):
         return LLMError("Claude is having trouble right now. Please try again in a moment.")
     if isinstance(exc, anthropic.APIConnectionError):
