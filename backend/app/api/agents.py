@@ -14,7 +14,8 @@ from app.api.deps import admin_user, current_user
 from app.config import get_settings
 from app.db.session import get_db
 from app.llm.gateway import month_start
-from app.models import Agent, AgentStatus, LLMUsage, User
+from app.models import Agent, AgentStatus, InboxItem, LLMUsage, Run, RunStatus, User
+from app.runtime.queue import enqueue_run
 from app.services.agents import (
     AgentRuleError,
     AgentSpec,
@@ -60,7 +61,15 @@ async def _spend_by_agent(db: AsyncSession) -> dict[int, float]:
     return {aid: float(total or 0) for aid, total in rows.all() if aid is not None}
 
 
-def agent_out(a: Agent, agents: dict[int, Agent], spent: dict[int, float], *, full: bool = False) -> dict[str, Any]:
+async def _activity(db: AsyncSession) -> tuple[set[int], dict[int, int]]:
+    """Agents with a run in progress, and unread inbox counts."""
+    working = {aid for (aid,) in (await db.execute(select(Run.agent_id).where(Run.status == RunStatus.running).distinct())).all()}
+    rows = await db.execute(select(InboxItem.agent_id, func.count()).where(InboxItem.read.is_(False)).group_by(InboxItem.agent_id))
+    return working, {aid: int(n) for aid, n in rows.all()}
+
+
+def agent_out(a: Agent, agents: dict[int, Agent], spent: dict[int, float], *, full: bool = False,
+              working: set[int] | None = None, unread: dict[int, int] | None = None) -> dict[str, Any]:  # fmt: skip
     manager = agents.get(a.manager_id) if a.manager_id else None
     out: dict[str, Any] = {
         "id": a.id, "name": a.name, "title": a.title, "avatar": a.avatar, "role_description": a.role_description,
@@ -71,6 +80,7 @@ def agent_out(a: Agent, agents: dict[int, Agent], spent: dict[int, float], *, fu
         "last_run_at": a.last_run_at.isoformat() if a.last_run_at else None,
         "created_by": a.created_by, "created_at": a.created_at.isoformat() if a.created_at else None,
         "reports": sorted(x.id for x in agents.values() if x.manager_id == a.id and x.status != AgentStatus.terminated),
+        "working": a.id in (working or set()), "unread_inbox": (unread or {}).get(a.id, 0),
     }  # fmt: skip
     if full:
         out |= {"system_prompt": a.system_prompt, "skills": a.skills or []}
@@ -85,7 +95,9 @@ async def _load(db: AsyncSession) -> dict[int, Agent]:
 async def list_agents(include_terminated: bool = False, _user: User = Depends(current_user),
                       db: AsyncSession = Depends(get_db)) -> list[dict[str, Any]]:  # fmt: skip
     agents, spent = await _load(db), await _spend_by_agent(db)
-    return [agent_out(a, agents, spent) for a in agents.values() if include_terminated or a.status != AgentStatus.terminated]
+    working, unread = await _activity(db)
+    return [agent_out(a, agents, spent, working=working, unread=unread) for a in agents.values()
+            if include_terminated or a.status != AgentStatus.terminated]  # fmt: skip
 
 
 @router.get("/agents/{agent_id}")
@@ -93,7 +105,25 @@ async def get_agent(agent_id: int, _user: User = Depends(current_user), db: Asyn
     agents = await _load(db)
     if agent_id not in agents:
         raise HTTPException(404, "Agent not found.")
-    return agent_out(agents[agent_id], agents, await _spend_by_agent(db), full=True)
+    working, unread = await _activity(db)
+    return agent_out(agents[agent_id], agents, await _spend_by_agent(db), full=True, working=working, unread=unread)
+
+
+@router.get("/agents/{agent_id}/inbox")
+async def inbox(agent_id: int, _user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> list[dict[str, Any]]:
+    items = (await db.execute(select(InboxItem).where(InboxItem.agent_id == agent_id).order_by(InboxItem.id.desc()).limit(50))).scalars()
+    return [{"id": i.id, "kind": i.kind.value, "body": i.body, "ref_id": i.ref_id, "read": i.read,
+             "created_at": i.created_at.isoformat() if i.created_at else None} for i in items]  # fmt: skip
+
+
+@router.post("/agents/{agent_id}/run", status_code=202)
+async def run_now(agent_id: int, _admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Wake an agent now (it works on its inbox/open tasks; with nothing to do the run is skipped for free)."""
+    agent = await db.get(Agent, agent_id)
+    if agent is None or agent.status != AgentStatus.active:
+        raise HTTPException(400, "Only active agents can be woken.")
+    run_id = await enqueue_run(agent_id, "manual")
+    return {"run_id": run_id, "queued": run_id is not None}
 
 
 @router.post("/agents", status_code=201)

@@ -11,7 +11,7 @@ export type Conversation = {
 
 export type Attachment = { id: number; filename: string; mime: string; size: number };
 
-export type Step = { id: string; tool: string; summary: string; status: "running" | "done" | "error" };
+export type Step = { id: string; tool: string; summary: string; status: "running" | "done" | "error"; input?: string; output?: string };
 
 /** Inline chat card produced by an agent action (hire proposal, task created, deliverable, approval…). */
 export type Card = { kind: string; [key: string]: unknown };
@@ -48,7 +48,7 @@ export type BudgetSummary = {
   by_day: { date: string; cost: number }[];
 };
 
-export type Company = { name: string; mission: string; monthly_budget_usd: number; paused: boolean };
+export type Company = { name: string; mission: string; monthly_budget_usd: number; paused: boolean; http_allowlist: string[] };
 
 export type AgentStatus = "active" | "paused" | "terminated";
 
@@ -75,6 +75,7 @@ export type Agent = {
   created_at: string | null;
   reports: number[];
   working?: boolean;
+  unread_inbox?: number;
   system_prompt?: string;
   skills?: string[];
 };
@@ -191,4 +192,51 @@ export type Goal = {
   owner: string | null;
   open_tasks: number;
   done_tasks: number;
+};
+
+export type Approval = {
+  id: number;
+  action_type: string;
+  status: "pending" | "rejected" | "executed" | "failed";
+  preview: string;
+  payload: Record<string, unknown>;
+  agent_id: number | null;
+  agent_name: string | null;
+  agent_avatar: string | null;
+  task_id: number | null;
+  conversation_id: number | null;
+  comment: string;
+  result: string;
+  created_at: string | null;
+  decided_at: string | null;
+};
+
+export type SystemInfo = {
+  models: { chief: string; worker: string; cheap: string };
+  limits: Record<string, number>;
+  auto_approve_hires: boolean;
+  run_mode: string;
+  timezone: string;
+  integrations: Record<string, boolean>;
+};
+
+export type UserRow = { id: number; name: string; email: string; role: "admin" | "staff"; active: boolean; created_at: string | null };
+
+export type ActivityEvent = {
+  type: string;
+  ts: string;
+  run_id?: number;
+  agent_id?: number;
+  agent?: string;
+  trigger?: string;
+  task_id?: number | null;
+  summary?: string;
+  status?: string;
+  tool?: string;
+  error?: string | null;
+  cost_usd?: number;
+  approval_id?: number;
+  action_type?: string;
+  preview?: string;
+  card?: Card;
 };

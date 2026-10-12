@@ -1,6 +1,7 @@
 """All ORM models (import here so Alembic sees them)."""
 
 from app.models.agent import Agent, AgentStatus
+from app.models.approval import Approval, ApprovalStatus
 from app.models.chat import Conversation, Message, UploadedFile
 from app.models.core import DEFAULT_MISSION, Company, Role, User, UserSession
 from app.models.hiring import HireRequest, HireStatus, InboxItem, InboxKind
@@ -23,6 +24,8 @@ __all__ = [
     "DEFAULT_MISSION",
     "Agent",
     "AgentStatus",
+    "Approval",
+    "ApprovalStatus",
     "Company",
     "Conversation",
     "Deliverable",

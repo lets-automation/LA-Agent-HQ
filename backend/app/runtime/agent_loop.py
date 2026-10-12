@@ -6,6 +6,7 @@ only sees answer text and short status lines for actions.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -29,6 +30,12 @@ class LoopResult:
     cost_usd: float = 0.0
     error: str | None = None
     stop: str = "end_turn"  # end_turn | max_steps | timeout | refusal | error
+
+
+def _clip(value: Any, limit: int = 600) -> str:
+    """Compact preview of a tool input/output for the run log."""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _server_step_summary(block: Any) -> str:
@@ -88,7 +95,8 @@ async def run_loop(
             if block.type == "text":
                 texts.append(block.text)
             elif block.type == "server_tool_use":
-                step = {"id": block.id, "tool": block.name, "summary": _server_step_summary(block), "status": "done"}
+                step = {"id": block.id, "tool": block.name, "summary": _server_step_summary(block), "status": "done",
+                        "input": _clip(block.input)}  # fmt: skip
                 result.steps.append(step)
                 await ctx.emit({"type": "step", **step})
 
@@ -120,7 +128,8 @@ async def run_loop(
                 summary = "Step limit reached"
             else:
                 content, is_error, summary = await execute_tool(ctx, block.name, block.input)
-            step = {"id": block.id, "tool": block.name, "summary": summary, "status": "error" if is_error else "done"}
+            step = {"id": block.id, "tool": block.name, "summary": summary, "status": "error" if is_error else "done",
+                    "input": _clip(block.input), "output": _clip(content, 1500)}  # fmt: skip
             result.steps.append(step)
             await ctx.emit({"type": "step", **step})
             tool_results.append({"type": "tool_result", "tool_use_id": block.id, "content": content, "is_error": is_error})

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
-import { ArrowLeft, Brain, ListTodo, MessageSquarePlus, Pause, Pencil, Play, UserMinus } from "lucide-react";
+import { ArrowLeft, Brain, Inbox, ListTodo, MessageSquarePlus, Pause, Pencil, Play, UserMinus, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { AgentForm } from "@/components/agents/agent-form";
 import { AgentStatusBadge } from "@/components/agents/agent-status";
@@ -40,6 +40,33 @@ function Soon({ icon: Icon, text }: { icon: typeof Brain; text: string }) {
       <Icon className="size-6 text-muted-foreground" />
       <p className="mt-3 max-w-sm text-sm text-muted-foreground">{text}</p>
     </div>
+  );
+}
+
+type InboxRow = { id: number; kind: string; body: string; ref_id: number | null; read: boolean; created_at: string | null };
+
+function AgentInbox({ agentId }: { agentId: number }) {
+  const { data: items } = useSWR<InboxRow[]>(`/api/agents/${agentId}/inbox`, { refreshInterval: 15_000 });
+  if (!items) return <Skeleton className="h-20 w-full rounded-xl" />;
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">Inbox is empty.</p>;
+  return (
+    <ul className="max-h-72 space-y-2 overflow-y-auto">
+      {items.slice(0, 20).map((i) => (
+        <li key={i.id} className="flex items-start gap-2 text-sm">
+          <span
+            className="mt-1.5 size-2 shrink-0 rounded-full"
+            style={{ background: i.read ? "var(--border)" : "var(--chart-series)" }}
+            aria-label={i.read ? "Read" : "Unread"}
+          />
+          <span className="min-w-0 flex-1">
+            <span className="text-xs text-muted-foreground">
+              {i.kind.replaceAll("_", " ")} · {ago(i.created_at)}
+            </span>
+            <span className="block break-words">{i.body}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -140,6 +167,21 @@ export default function AgentProfilePage() {
           <Button variant="outline" onClick={() => void startChat()}>
             <MessageSquarePlus /> Chat
           </Button>
+          {isAdmin && agent.status === "active" && (
+            <Button
+              variant="outline"
+              onClick={async () => {
+                try {
+                  const r = await api<{ queued: boolean }>(`/api/agents/${agent.id}/run`, { method: "POST" });
+                  toast.success(r.queued ? `${agent.name} is checking its inbox and tasks now.` : `${agent.name} already has a run queued.`);
+                } catch (err) {
+                  toast.error(err instanceof ApiError ? err.message : "Couldn't wake the agent.");
+                }
+              }}
+            >
+              <Zap /> Run now
+            </Button>
+          )}
           {isAdmin && agent.status !== "terminated" && (
             <>
               {agent.status === "paused" ? (
@@ -212,6 +254,15 @@ export default function AgentProfilePage() {
                 </span>
               </div>
               <Meter spent={agent.spent_usd} limit={agent.monthly_budget_usd} />
+            </div>
+          </section>
+          <section className="rounded-2xl border p-5">
+            <h2 className="flex items-center gap-2 font-medium">
+              <Inbox className="size-4" /> Inbox
+              {(agent.unread_inbox ?? 0) > 0 && <span className="text-xs font-normal text-muted-foreground">{agent.unread_inbox} unread</span>}
+            </h2>
+            <div className="mt-3">
+              <AgentInbox agentId={agent.id} />
             </div>
           </section>
           <section className="rounded-2xl border p-5">

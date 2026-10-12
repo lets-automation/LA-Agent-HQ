@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import sys
 import tempfile
 from typing import Any
@@ -19,6 +20,7 @@ os.environ.update({
     "ANTHROPIC_API_KEY": "fake",
     "ALLOWED_ORIGINS": "http://localhost:3001,http://127.0.0.1:3001",
     "APP_ENV": "development",
+    "SCHEDULER_ENABLED": "false",
 })  # fmt: skip
 
 import uvicorn  # noqa: E402
@@ -63,6 +65,7 @@ class E2EClaude(FakeAnthropic):
         super().__init__()
         self.respond_as("Research Analyst", worker("Top 10 diamond companies in Surat"))
         self.respond_as("Sales Writer", worker("Outreach drafts for 3 diamond companies"))
+        self.respond_as("Content Marketer", self.marketer)
 
     def _next(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         if "Title for a chat" in last_user_text(kwargs):
@@ -99,6 +102,18 @@ class E2EClaude(FakeAnthropic):
             ),
             web_searches=1,
         )
+
+    @staticmethod
+    def marketer(kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Drafts a LinkedIn post for any task (which must wait for approval), then submits the task."""
+        if is_tool_result_turn(kwargs):
+            return reply(text("Drafted the post; it is waiting for the Board's approval."))
+        m = re.search(r"Task #(\d+)", last_user_text(kwargs))
+        if not m:
+            return reply(text("Nothing to post."))
+        post = "We automated WhatsApp order intake for a Surat textile mill. Result: replies in 2 minutes, not 2 hours."
+        return reply(tool("post_linkedin", {"text": post}),
+                     tool("task_update", {"task_id": int(m.group(1)), "status": "review", "result_summary": "Post drafted, awaiting approval."}))
 
     @staticmethod
     def _in_inbox_run(kwargs: dict[str, Any]) -> bool:

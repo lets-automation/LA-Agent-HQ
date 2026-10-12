@@ -2,7 +2,8 @@
 
 A tool = name + description + pydantic input model (-> JSON schema) + side effect + async handler.
 `read` tools run freely; `write` tools change internal state (logged); `external` tools never run directly —
-the runtime turns them into an Approval for the Board (see `runtime/executor.py`).
+the executor turns the call into an Approval; `handler` performs the action only after the Board approves it
+(`services/approvals.py`).
 """
 
 from __future__ import annotations
@@ -58,6 +59,10 @@ class Tool:
     handler: Handler
     # Short human status line for the UI, e.g. "Assigned task to Research Analyst".
     status: Callable[[Any], str] = lambda _args: ""
+    # External tools: what the Board sees in Approvals before `handler` performs the action.
+    preview: Callable[[Any], str] = lambda _args: ""
+    # External tools: checked when the agent files the request (e.g. domain allowlist), so it hears "no" at once.
+    pre_check: Callable[[ToolContext, Any], Awaitable[None]] | None = None
 
     def api_schema(self) -> dict[str, Any]:
         schema = self.input_model.model_json_schema()

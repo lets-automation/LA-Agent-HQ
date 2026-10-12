@@ -153,3 +153,44 @@ test("delegation: tasks are created, executed and reported back with deliverable
   await expect(page.getByRole("heading", { name: "Result" })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/13-task.png`, fullPage: true });
 });
+
+test("runtime: watch a run live, external action waits in Approvals, kill switch", async ({ page }) => {
+  await login(page);
+  await page.getByRole("link", { name: "Activity" }).click();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+
+  // The Board assigns a task; the Content Marketer drafts a LinkedIn post (external -> needs approval).
+  const agents = (await (await page.request.get("/api/agents")).json()) as { id: number; name: string }[];
+  const marketer = agents.find((a) => a.name === "Content Marketer")!;
+  const created = await page.request.post("/api/tasks", {
+    data: { title: "LinkedIn post about our WhatsApp bot", assignee_id: marketer.id },
+    headers: { Origin: "http://localhost:3001" },
+  });
+  expect(created.status()).toBe(201);
+
+  const feed = page.getByLabel("Live feed");
+  await expect(feed.getByText("Content Marketer started working")).toBeVisible();
+  await expect(feed.getByText(/Content Marketer asks for approval/)).toBeVisible();
+  await expect(feed.getByText(/Content Marketer finished — succeeded/)).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/14-activity.png` });
+
+  // Nothing was posted: it waits in Approvals. Edit the text, then approve.
+  await page.getByRole("link", { name: /Approvals/ }).click();
+  await expect(page.getByText("Post on LinkedIn")).toBeVisible();
+  await expect(page.getByText(/replies in 2 minutes/)).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/15-approval.png` });
+  await page.getByRole("button", { name: "Edit" }).first().click();
+  await page.getByRole("dialog").getByLabel("Text", { exact: true }).fill("We automated WhatsApp order intake for a Surat textile mill — replies now take 2 minutes.");
+  await page.getByRole("button", { name: "Approve edited version" }).click();
+  await expect(page.getByText("Recently decided")).toBeVisible();
+  await expect(page.getByText(/LinkedIn isn't connected, so it was not auto-posted/)).toBeVisible();
+
+  // Kill switch.
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Pause everything" }).click();
+  await expect(page.getByText("The company is paused.")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/16-paused.png` });
+  await page.getByRole("status").getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByText("The company is paused.")).toBeHidden();
+});

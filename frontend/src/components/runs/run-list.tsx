@@ -67,13 +67,22 @@ function RunDetail({ id }: { id: number }) {
         ) : (
           <ol className="space-y-1.5 border-l pl-3">
             {run.step_list!.map((s) => (
-              <li key={s.id} className="flex items-start gap-2 text-xs">
-                {s.status === "error" ? (
-                  <AlertCircle className="mt-0.5 size-3 shrink-0" style={{ color: "var(--status-critical)" }} />
-                ) : (
-                  <Check className="mt-0.5 size-3 shrink-0" style={{ color: "var(--status-good)" }} />
+              <li key={s.id} className="text-xs">
+                <div className="flex items-start gap-2">
+                  {s.status === "error" ? (
+                    <AlertCircle className="mt-0.5 size-3 shrink-0" style={{ color: "var(--status-critical)" }} />
+                  ) : (
+                    <Check className="mt-0.5 size-3 shrink-0" style={{ color: "var(--status-good)" }} />
+                  )}
+                  <span className="break-words">{s.summary}</span>
+                </div>
+                {(s.input || s.output) && (
+                  <details className="mt-1 ml-5 text-muted-foreground">
+                    <summary className="cursor-pointer select-none">Details</summary>
+                    {s.input && <pre className="mt-1 overflow-x-auto rounded-md bg-muted p-2 font-mono text-[11px] whitespace-pre-wrap">{s.input}</pre>}
+                    {s.output && <pre className="mt-1 overflow-x-auto rounded-md bg-muted p-2 font-mono text-[11px] whitespace-pre-wrap">{s.output}</pre>}
+                  </details>
                 )}
-                <span className="break-words">{s.summary}</span>
               </li>
             ))}
           </ol>

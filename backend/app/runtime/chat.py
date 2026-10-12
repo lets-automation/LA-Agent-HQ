@@ -122,7 +122,7 @@ async def run_turn(conversation_id: int, user_message_id: int, assistant_message
         if event["type"] == "text":
             buffer.append(event["text"])
         elif event["type"] == "step":
-            steps[event["id"]] = {k: event[k] for k in ("id", "tool", "summary", "status")}
+            steps[event["id"]] = {k: event[k] for k in ("id", "tool", "summary", "status", "input", "output") if k in event}
         await emit(event)
         if time.monotonic() - last_flush > FLUSH_EVERY_S:
             last_flush = time.monotonic()

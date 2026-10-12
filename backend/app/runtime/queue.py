@@ -42,7 +42,7 @@ async def enqueue_run(
     """Queue a run (skipped if an identical one is already queued or the hourly cap is hit). Returns its id."""
     s = get_settings()
     async with sessionmaker()() as db:
-        dup = select(Run.id).where(Run.agent_id == agent_id, Run.status == RunStatus.queued, Run.trigger == trigger,
+        dup = select(Run.id).where(Run.agent_id == agent_id, Run.status == RunStatus.queued, Run.trigger == trigger, Run.note == note,
                                    Run.task_id.is_(None) if task_id is None else Run.task_id == task_id)  # fmt: skip
         if (await db.execute(dup)).first() is not None:
             return None

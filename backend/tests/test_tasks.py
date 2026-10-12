@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 import pytest
 from sqlalchemy import select
@@ -11,7 +13,7 @@ from app.config import get_settings
 from app.models import Agent, Deliverable, InboxItem, InboxKind, Message, Run, RunStatus, Task, TaskStatus, User
 from app.runtime import queue
 from tests.conftest import login
-from tests.fakes import FakeAnthropic, chief_reviewer, last_user_text, reply, text, tool, worker
+from tests.fakes import FakeAnthropic, chief_reviewer, is_tool_result_turn, last_user_text, reply, text, tool, worker
 from tests.test_chat import ORIGIN, sse_events
 
 
@@ -22,18 +24,24 @@ async def _agent(db: AsyncSession, name: str) -> Agent:
 async def test_delegation_chain_from_chat_to_report(client: httpx.AsyncClient, admin: User, db: AsyncSession, llm: FakeAnthropic) -> None:
     """'Research the top diamond companies and draft outreach' -> tasks, execution, review, report in chat."""
     await login(client, admin.email)
-    llm.script_for("Chief",
-        reply(text("On it — splitting this into two tasks."),
-              tool("goal_create", {"title": "Win diamond-sector clients", "kind": "goal"}),
-              tool("task_create", {"title": "Research top 10 diamond companies in Surat", "description": "Table with sources.",
-                                   "assignee": "Research Analyst", "goal_id": 1, "priority": "high"}),
-              tool("task_create", {"title": "Draft outreach for 3 of them", "description": "Short WhatsApp drafts.",
-                                   "assignee": "Sales Writer", "goal_id": 1})),
-        reply(text("Delegated: research to the Research Analyst, outreach to the Sales Writer.")),
-    )  # fmt: skip
+    delegate = reply(text("On it — splitting this into two tasks."),
+                     tool("goal_create", {"title": "Win diamond-sector clients", "kind": "goal"}),
+                     tool("task_create", {"title": "Research top 10 diamond companies in Surat", "description": "Table with sources.",
+                                          "assignee": "Research Analyst", "goal_id": 1, "priority": "high"}),
+                     tool("task_create", {"title": "Draft outreach for 3 of them", "description": "Short WhatsApp drafts.",
+                                          "assignee": "Sales Writer", "goal_id": 1}))  # fmt: skip
+
+    def chief(kw: dict[str, Any]) -> dict[str, Any]:
+        """Answers by what it is asked (its chat turn and its inbox runs can interleave)."""
+        first = kw["messages"][0]["content"]
+        in_chat = not (isinstance(first, str) and "New items in your inbox" in first)
+        if in_chat:
+            return reply(text("Delegated: research to the Research Analyst, outreach to the Sales Writer.")) if is_tool_result_turn(kw) else delegate
+        return chief_reviewer(kw)
+
     llm.respond_as("Research Analyst", worker("Top 10 diamond companies"))
     llm.respond_as("Sales Writer", worker("Outreach drafts"))
-    llm.respond_as("Chief", chief_reviewer)
+    llm.respond_as("Chief", chief)
 
     conv = (await client.post("/api/conversations", json={}, headers=ORIGIN)).json()
     r = await client.post(f"/api/conversations/{conv['id']}/messages",

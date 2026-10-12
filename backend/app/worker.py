@@ -1,19 +1,20 @@
 """Background worker (arq): `arq app.worker.WorkerSettings`.
 
 - `drain_agent(agent_id)`: executes an agent's queued runs (enqueued by the API in RUN_MODE=worker).
-- `heartbeat_tick` (cron, every minute): wakes agents whose heartbeat/duties are due and have work (Phase 4).
+- `heartbeat_tick` (cron, every minute): wakes agents whose heartbeat/duties are due and have work.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from arq import cron, func
 from arq.connections import RedisSettings
 
 from app.config import get_settings
-from app.runtime import events
+from app.runtime import events, scheduler
 from app.runtime.queue import drain
 
 log = logging.getLogger("worker")
@@ -24,9 +25,11 @@ async def drain_agent(ctx: dict[str, Any], agent_id: int) -> None:
 
 
 async def heartbeat_tick(ctx: dict[str, Any]) -> int:
-    """Every minute: find agents with due heartbeats and work to do (Phase 4). Returns runs enqueued."""
-    log.debug("heartbeat tick")
-    return 0
+    """Every minute: wake agents whose heartbeat/duties are due and who have work. Returns runs queued."""
+    # One tick per minute even if two workers run (or arq retries the cron job).
+    if not await ctx["redis"].set(f"hq:tick:{int(time.time() // 60)}", "1", nx=True, ex=120):
+        return 0
+    return len(await scheduler.tick())
 
 
 async def startup(ctx: dict[str, Any]) -> None:

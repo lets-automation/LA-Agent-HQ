@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -10,9 +11,10 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 import app.tools.all  # noqa: F401  (populate the tool registry)
-from app.api import agents, approvals, auth, budget, chats, company, files, health, hires, tasks
+from app.api import activity, agents, approvals, auth, budget, chats, company, files, health, hires, tasks, users
 from app.config import get_settings
 from app.db.session import sessionmaker
+from app.runtime import events, scheduler
 from app.services.seed import ensure_company, seed_agents
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -30,12 +32,20 @@ async def first_run_setup() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    get_settings().require_secrets()
+    s = get_settings()
+    s.require_secrets()
     try:
         await first_run_setup()
     except Exception:  # noqa: BLE001 — DB may not be migrated yet; /health will say so
         log.exception("First-run setup failed (did you run `alembic upgrade head`?)")
+    background: list[asyncio.Task[None]] = []
+    if s.run_mode == "worker":
+        background.append(asyncio.create_task(events.relay_from_redis()))  # live activity from the worker
+    elif s.scheduler_enabled:
+        background.append(asyncio.create_task(scheduler.run_forever()))  # heartbeats in-process
     yield
+    for task in background:
+        task.cancel()
 
 
 def create_app() -> FastAPI:
@@ -50,7 +60,7 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     app.include_router(health.router)
-    for module in (auth, chats, files, budget, company, agents, hires, approvals, tasks):
+    for module in (auth, chats, files, budget, company, agents, hires, approvals, tasks, activity, users):
         app.include_router(module.router)
     return app
 

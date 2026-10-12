@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     # inline = agent runs execute as asyncio tasks in the API process (dev, tests);
     # worker = runs go to the arq worker via Redis (docker compose sets this).
     run_mode: str = "inline"
+    # Inline mode only: tick heartbeats inside the API process (tests switch it off).
+    scheduler_enabled: bool = True
+
+    # Optional webhook (Zapier/Make/your own) that publishes approved LinkedIn posts. Empty = post manually.
+    linkedin_webhook_url: str = ""
 
     company_name: str = "Lets Automation"
     timezone: str = "Asia/Kolkata"

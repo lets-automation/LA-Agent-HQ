@@ -46,7 +46,7 @@ async def _focus_task(db: Any, agent: Agent, items: list[InboxItem], trigger: st
             task = await db.get(Task, item.ref_id)
             if task is not None and task.assignee_agent_id == agent.id and task.status in (*WORKABLE, TaskStatus.backlog):
                 return task
-    if trigger == "heartbeat":
+    if trigger in ("heartbeat", "manual"):
         q = select(Task).where(Task.assignee_agent_id == agent.id, Task.status.in_(WORKABLE)).order_by(Task.id).limit(1)
         return (await db.execute(q)).scalars().first()
     return None

@@ -4,6 +4,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { Download, FileText, HelpCircle, ListTodo } from "lucide-react";
 import { HireCard } from "@/components/agents/hire-review";
+import { ApprovalCard } from "@/components/approvals/approval-review";
 import { StatusPill } from "@/components/tasks/pills";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Card, TaskRow } from "@/lib/types";
@@ -56,6 +57,8 @@ function ChatCard({ card }: { card: Card }) {
   switch (card.kind) {
     case "hire":
       return <HireCard hireId={Number(card.hire_id)} />;
+    case "approval":
+      return <ApprovalCard approvalId={Number(card.approval_id)} />;
     case "task":
       return <TaskCard taskId={Number(card.task_id)} title={String(card.title ?? "")} />;
     case "deliverable":

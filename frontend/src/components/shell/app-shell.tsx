@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { MeContext } from "@/hooks/use-me";
 import { api, ApiError, type Me } from "@/lib/api";
 import { titleFor } from "./nav";
+import { PausedBanner } from "./paused-banner";
 import { Sidebar } from "./sidebar";
 
 function ShellSkeleton() {
@@ -89,6 +90,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Button>
             <span className="font-medium">{titleFor(pathname)}</span>
           </header>
+          <PausedBanner />
           <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
         </div>
       </div>
