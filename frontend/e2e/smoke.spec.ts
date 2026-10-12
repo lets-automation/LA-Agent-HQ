@@ -1,4 +1,18 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
+
+/** Every test fails on browser console errors / uncaught exceptions (what the Next dev overlay shows as "Issues"). */
+const test = base.extend<{ consoleErrors: string[] }>({
+  consoleErrors: [
+    async ({ page }, use) => {
+      const errors: string[] = [];
+      page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+      page.on("pageerror", (e) => errors.push(String(e)));
+      await use(errors);
+      expect(errors, "browser console errors").toEqual([]);
+    },
+    { auto: true },
+  ],
+});
 
 const EMAIL = "e2e@example.com";
 const PASSWORD = "e2e-password-123";
@@ -79,4 +93,31 @@ test("chat with the Chief, upload a PDF, see the cost on the Budget page", async
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Open menu" })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/05-mobile-dark.png` });
+});
+
+test("the Chief proposes a hire, the Board approves, the agent joins the org chart", async ({ page }) => {
+  await login(page);
+  await page.getByRole("button", { name: /track competitor AI agencies/ }).click();
+  const card = page.locator("main").getByText("Hire proposal from Chief");
+  await expect(card).toBeVisible();
+  await expect(page.getByRole("link", { name: "Approvals" }).getByText("1")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/06-hire-card.png` });
+
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.locator("main").getByText("Approved")).toBeVisible();
+
+  await page.getByRole("link", { name: "Org chart" }).click();
+  await expect(page.locator(".react-flow").getByText("Competitor Watcher")).toBeVisible();
+  await expect(page.locator(".react-flow").getByText("The Board")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/07-org.png` });
+
+  await page.getByRole("link", { name: "Agents" }).click();
+  await expect(page.getByText("8 of 15 seats filled")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/08-agents.png`, fullPage: true });
+
+  await page.getByRole("link", { name: /Competitor Watcher/ }).click();
+  await expect(page.getByRole("heading", { name: "Competitor Watcher" })).toBeVisible();
+  await page.getByRole("tab", { name: "Instructions" }).click();
+  await expect(page.getByRole("textbox", { name: "Instructions" })).toHaveValue(/track competitor AI agencies/);
+  await page.screenshot({ path: `${SHOTS}/09-profile.png` });
 });

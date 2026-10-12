@@ -6,6 +6,7 @@ import { Bot, SquarePen } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useApprovalsSummary } from "@/hooks/use-agents";
 import { cn } from "@/lib/utils";
 import { ChatList } from "./chat-list";
 import { NAV } from "./nav";
@@ -13,7 +14,7 @@ import { UserMenu } from "./user-menu";
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
-  const approvals = 0; // live count arrives with the Approvals queue
+  const approvals = useApprovalsSummary().data?.total ?? 0;
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">

@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+import app.tools.all  # noqa: F401  (populate the tool registry)
 from app.db.session import sessionmaker
 from app.models import Agent
 from app.tools.base import REGISTRY, ToolContext, ToolError

@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
+import { selectClass } from "@/components/agents/agent-form";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAgents } from "@/hooks/use-agents";
 import { useChats } from "@/hooks/use-chats";
 import { useMe } from "@/hooks/use-me";
 import { api, ApiError, streamPost, type UploadedFile } from "@/lib/api";
@@ -53,6 +55,9 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
   const { mutate: refreshChats } = useChats();
   const { mutate } = useSWRConfig();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const { data: agents } = useAgents();
+  const [pickedAgent, setPickedAgent] = useState<number | null>(Number(searchParams.get("agent")) || null);
   const [convId, setConvId] = useState<number | undefined>(conversationId);
   const abortRef = useRef<AbortController | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -94,8 +99,9 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
-  const agentAvatar = data?.conversation.agent_avatar ?? "🧭";
-  const agentName = data?.conversation.agent_name ?? "Chief";
+  const picked = agents?.find((a) => a.id === pickedAgent) ?? agents?.find((a) => a.is_chief);
+  const agentAvatar = data?.conversation.agent_avatar ?? picked?.avatar ?? "🧭";
+  const agentName = data?.conversation.agent_name ?? picked?.name ?? "Chief";
 
   const run = useCallback(
     async (id: number, path: string, body: unknown) => {
@@ -110,6 +116,7 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
           (ev) => {
             if (ev.type === "title") void refreshChats();
             else setMessages((prev) => applyEvent(prev, ev));
+            if (ev.type === "card") void mutate("/api/approvals/summary");
           },
           controller.signal,
         );
@@ -145,7 +152,7 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
     setMessages((prev) => [...prev, optimistic]);
     if (!id) {
       try {
-        const conv = await api<Conversation>("/api/conversations", { method: "POST", body: JSON.stringify({}) });
+        const conv = await api<Conversation>("/api/conversations", { method: "POST", body: JSON.stringify({ agent_id: pickedAgent }) });
         id = conv.id;
         setConvId(id);
         window.history.replaceState(null, "", `/c/${id}`);
@@ -181,10 +188,30 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
         <div className="w-full max-w-2xl">
           <h1 className="text-center text-2xl font-semibold tracking-tight md:text-3xl">Good to see you, {me.name.split(" ")[0]}.</h1>
           <p className="mt-2 text-center text-sm text-muted-foreground">
-            What should the company work on? Your Chief agent will plan, hire and delegate.
+            {picked && !picked.is_chief
+              ? `Chat directly with ${picked.name} — ${picked.role_description}`
+              : "What should the company work on? Your Chief agent will plan, hire and delegate."}
           </p>
           <div className="mt-8">
-            <Composer onSend={send} busy={busy} placeholder="Message the Chief…" autoFocus />
+            <div className="mb-2 flex items-center gap-2 px-1 text-sm">
+              <label htmlFor="chat-agent" className="text-muted-foreground">
+                Chat with
+              </label>
+              <select
+                id="chat-agent"
+                className={selectClass + " h-8 w-auto"}
+                value={picked?.id ?? ""}
+                onChange={(e) => setPickedAgent(Number(e.target.value) || null)}
+              >
+                {(agents ?? []).map((a) => (
+                  <option key={a.id} value={a.id} disabled={a.status !== "active"}>
+                    {a.avatar} {a.name}
+                    {a.status !== "active" ? ` (${a.status})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <Composer onSend={send} busy={busy} placeholder={`Message ${picked?.is_chief === false ? picked.name : "the Chief"}…`} autoFocus />
           </div>
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
             {SUGGESTIONS.map((s) => (

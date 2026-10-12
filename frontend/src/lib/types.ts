@@ -49,3 +49,66 @@ export type BudgetSummary = {
 };
 
 export type Company = { name: string; mission: string; monthly_budget_usd: number; paused: boolean };
+
+export type AgentStatus = "active" | "paused" | "terminated";
+
+export type Duty = { name: string; cron: string; instruction: string };
+
+export type Agent = {
+  id: number;
+  name: string;
+  title: string;
+  avatar: string;
+  role_description: string;
+  model: string;
+  status: AgentStatus;
+  is_chief: boolean;
+  manager_id: number | null;
+  manager_name: string | null;
+  heartbeat_cron: string | null;
+  duties: Duty[];
+  tools: string[];
+  monthly_budget_usd: number;
+  spent_usd: number;
+  last_run_at: string | null;
+  created_by: string;
+  created_at: string | null;
+  reports: number[];
+  working?: boolean;
+  system_prompt?: string;
+  skills?: string[];
+};
+
+export type AgentSpec = {
+  name: string;
+  title: string;
+  role_description: string;
+  system_prompt: string;
+  model: string;
+  tools: string[];
+  heartbeat_cron: string | null;
+  monthly_budget_usd: number;
+  manager_id: number | null;
+  avatar?: string;
+  duties?: Duty[];
+};
+
+export type Hire = {
+  id: number;
+  status: "pending" | "approved" | "rejected";
+  reason: string;
+  comment: string;
+  spec: AgentSpec;
+  manager_name: string;
+  proposed_by: string;
+  agent_id: number | null;
+  conversation_id: number | null;
+  created_at: string | null;
+  decided_at: string | null;
+};
+
+export type ToolInfo = { name: string; description: string; side_effect: "read" | "write" | "external" };
+
+export type ModelTier = { tier: "chief" | "worker" | "cheap"; model: string; label: string };
+
+export type ApprovalsSummary = { hires: number; actions: number; total: number };

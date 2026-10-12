@@ -28,9 +28,21 @@ from app.db.session import get_engine, sessionmaker  # noqa: E402
 from app.llm import gateway  # noqa: E402
 from app.models import Role  # noqa: E402
 from app.services.auth import add_user  # noqa: E402
-from tests.fakes import FakeAnthropic, reply, search, text  # noqa: E402
+from tests.fakes import FakeAnthropic, reply, search, text, tool  # noqa: E402
 
 EMAIL, PASSWORD = "e2e@example.com", "e2e-password-123"
+
+HIRE = {
+    "name": "Competitor Watcher",
+    "title": "Competitive Intelligence Analyst",
+    "role_description": "Tracks competing AI agencies in Gujarat.",
+    "system_prompt": "You track competitor AI agencies in Gujarat. Each Monday report new offerings, prices and clients, with sources.",
+    "model": "worker",
+    "tools": ["web_search", "web_fetch"],
+    "heartbeat_cron": "0 8 * * 1",
+    "monthly_budget_usd": 8,
+    "reason": "Nobody tracks competitors today; we keep losing deals on price.",
+}
 
 
 def last_user_text(messages: list[dict[str, Any]]) -> str:
@@ -60,6 +72,8 @@ class E2EClaude(FakeAnthropic):
         said = last_user_text(msgs)
         if "Title for a chat" in said:
             return reply(text("Weekly growth plan"), input_tokens=50, output_tokens=5)
+        if "competitor" in said.lower():
+            return reply(text("Nobody covers this today, so I'm proposing a hire."), tool("hire_agent", HIRE))
         if "price" in said.lower():
             quoted = "49999" if "49999" in said else "unknown"
             return reply(text(f"Our setup price in the attached file is **₹{quoted}**."))

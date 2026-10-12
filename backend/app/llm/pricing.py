@@ -53,3 +53,8 @@ def cost_usd(
     ) / 1_000_000
     searches = web_searches * float(_table().get("server_tools", {}).get("web_search_per_1k", 10.0)) / 1000
     return round(tokens + searches, 6)
+
+
+def known_models() -> set[str]:
+    """Model ids with a price row (the only ones agents may be set to directly)."""
+    return set(_table()["models"])

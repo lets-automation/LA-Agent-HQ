@@ -5,6 +5,7 @@ import useSWR from "swr";
 import { AlertTriangle, ChevronLeft, ChevronRight, OctagonAlert, Pencil, Table2 } from "lucide-react";
 import { toast } from "sonner";
 import { DailyChart } from "@/components/budget/daily-chart";
+import { Meter } from "@/components/budget/meter";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -24,18 +25,6 @@ function shiftMonth(month: string, delta: number): string {
 function monthLabel(month: string): string {
   const [y, m] = month.split("-").map(Number);
   return new Date(Date.UTC(y!, m! - 1, 1)).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
-}
-
-/** Spend meter: series blue under 75%, then warning, then critical — always with icon + label. */
-function Meter({ spent, limit }: { spent: number; limit: number | null }) {
-  if (!limit) return <span className="text-xs text-muted-foreground">No limit</span>;
-  const pct = Math.min(spent / limit, 1);
-  const color = spent >= limit ? "var(--status-critical)" : pct >= 0.75 ? "var(--status-warning)" : "var(--chart-series)";
-  return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" role="meter" aria-valuenow={spent} aria-valuemax={limit} aria-label="Budget used">
-      <div className="h-full rounded-full" style={{ width: `${pct * 100}%`, background: color }} />
-    </div>
-  );
 }
 
 export default function BudgetPage() {
