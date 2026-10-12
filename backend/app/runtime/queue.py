@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Coroutine
 from datetime import timedelta
 from typing import Any
 
@@ -22,6 +23,7 @@ from app.models import Run, RunStatus
 log = logging.getLogger(__name__)
 
 _drains: dict[int, asyncio.Task[None]] = {}
+_background: set[asyncio.Task[Any]] = set()  # small fire-and-forget jobs (lessons learned, indexing)
 _again: set[int] = set()  # agents whose drain must look once more (a run arrived while it was finishing)
 _arq_pool: Any = None
 
@@ -95,19 +97,32 @@ async def drain(agent_id: int) -> None:
                     await db.commit()
 
 
+def spawn(coro: Coroutine[Any, Any, Any]) -> None:
+    """Run a small background job in this process (kept referenced; tests wait for it in `wait_idle`)."""
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
 async def commit_and_wake(db: AsyncSession) -> None:
-    """Commit, then queue an inbox run for every agent that `notify()` touched in this session."""
+    """Commit, then queue an inbox run for every agent `notify()` touched, and record lessons for finished tasks."""
     wake: set[int] = db.info.pop("wake", set())
+    lessons: set[int] = db.info.pop("lessons", set())
     await db.commit()
     for agent_id in sorted(wake):
         await enqueue_run(agent_id, "inbox")
+    if lessons:
+        from app.services.memory import record_lesson  # memory -> gateway -> models; keep this module light
+
+        for task_id in sorted(lessons):
+            spawn(record_lesson(task_id))
 
 
 async def wait_idle(timeout: float = 30.0) -> None:
-    """Tests/e2e: wait until every inline drain task has finished (including runs they queue)."""
+    """Tests/e2e: wait until every inline drain and background job has finished (including what they queue)."""
     deadline = asyncio.get_running_loop().time() + timeout
     while True:
-        pending = [t for t in _drains.values() if not t.done()]
+        pending = [t for t in [*_drains.values(), *_background] if not t.done()]
         if not pending:
             return
         remaining = deadline - asyncio.get_running_loop().time()

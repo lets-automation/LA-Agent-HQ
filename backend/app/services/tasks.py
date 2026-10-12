@@ -111,6 +111,8 @@ async def set_status(
     task.status = status
     if result_summary:
         task.result_summary = result_summary.strip()
+    if status == TaskStatus.done:  # the assignee gets a short "lessons learned" note (after commit)
+        db.info.setdefault("lessons", set()).add(task.id)
     if status not in (TaskStatus.review, TaskStatus.done, TaskStatus.blocked):
         return
     kind, creator_id = parse_actor(task.created_by)

@@ -12,6 +12,7 @@ os.environ["ANTHROPIC_API_KEY"] = "test-key"
 os.environ["ALLOWED_ORIGINS"] = "http://testserver,http://localhost:3000"
 os.environ["FILES_DIR"] = tempfile.mkdtemp(prefix="hq-test-files-")
 os.environ["SCHEDULER_ENABLED"] = "false"  # tests call scheduler.tick() explicitly
+os.environ["EMBEDDINGS"] = "hash"  # no model download in tests
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402

@@ -22,6 +22,7 @@ from app.models import Agent, Company, Conversation, Message, Role, Run, RunStat
 from app.runtime.agent_loop import run_loop
 from app.runtime.context import build_system
 from app.services import files as files_svc
+from app.services import memory
 from app.tools.base import ToolContext, tools_for
 
 log = logging.getLogger(__name__)
@@ -129,7 +130,7 @@ async def run_turn(conversation_id: int, user_message_id: int, assistant_message
             await flush()
 
     ctx = ToolContext(agent_id=agent.id, run_id=run_id, conversation_id=conversation_id, user_id=user_id, emit=relay, live_chat=True)
-    system = build_system(agent, company, [who])
+    system = build_system(agent, company, [who, await memory.context_for(agent.id)])
     result = await run_loop(ctx, model=agent.model, system=system, messages=messages, tools=tools_for(agent.tools, agent.model))
 
     async with sessionmaker()() as db:

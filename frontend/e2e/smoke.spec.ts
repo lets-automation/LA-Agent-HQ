@@ -194,3 +194,37 @@ test("runtime: watch a run live, external action waits in Approvals, kill switch
   await page.getByRole("status").getByRole("button", { name: "Resume" }).click();
   await expect(page.getByText("The company is paused.")).toBeHidden();
 });
+
+test("knowledge & memory: upload, search, company notes, lessons learned", async ({ page }) => {
+  await login(page);
+  await page.getByRole("link", { name: "Knowledge" }).click();
+  await expect(page.getByRole("heading", { name: "Knowledge" })).toBeVisible(); // else the old page's chat input is still there
+  await page.locator('input[type="file"]').setInputFiles([
+    { name: "pricing-2026.md", mimeType: "text/markdown", buffer: Buffer.from("# Pricing 2026\n\nWhatsApp chatbot: Rs 40,000 setup plus Rs 3,000 per month.") },
+    { name: "services.md", mimeType: "text/markdown", buffer: Buffer.from("# Services\n\nERP integrations and document automation for Gujarat manufacturers.") },
+  ]);
+  const docs = page.getByLabel("Documents");
+  await expect(docs.getByLabel("Indexed")).toHaveCount(2);
+  await expect(docs.getByText("pricing 2026")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Try a search" }).click();
+  await page.getByLabel("Search the knowledge base").fill("whatsapp chatbot price per month");
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByText(/\[1\] pricing 2026/)).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/17-knowledge-search.png` });
+
+  await page.getByRole("tab", { name: "Company memory" }).click();
+  await page.getByRole("button", { name: "Add note" }).click();
+  await page.getByRole("dialog").getByLabel("Title").fill("Pricing policy");
+  await page.getByRole("dialog").getByLabel("Note", { exact: true }).fill("Never quote below Rs 30,000 setup without asking the Board.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Memory notes").getByText("Pricing policy")).toBeVisible();
+
+  // The Research Analyst finished a task earlier (delegation test) -> it got a short lesson note.
+  await page.getByRole("link", { name: "Agents" }).click();
+  await page.getByRole("link", { name: /Research Analyst/ }).first().click();
+  await page.getByRole("tab", { name: "Memory" }).click();
+  await expect(page.getByLabel("Memory notes").getByText(/Lesson: Research top 10 diamond companies/)).toBeVisible();
+  await expect(page.getByText("Add a sources column")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/18-agent-memory.png` });
+});

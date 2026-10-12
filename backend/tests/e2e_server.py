@@ -21,6 +21,7 @@ os.environ.update({
     "ALLOWED_ORIGINS": "http://localhost:3001,http://127.0.0.1:3001",
     "APP_ENV": "development",
     "SCHEDULER_ENABLED": "false",
+    "EMBEDDINGS": "hash",
 })  # fmt: skip
 
 import uvicorn  # noqa: E402
@@ -68,6 +69,8 @@ class E2EClaude(FakeAnthropic):
         self.respond_as("Content Marketer", self.marketer)
 
     def _next(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        if "extract reusable lessons" in str(kwargs.get("system", "")):
+            return reply(text("- Add a sources column so the Board can check every row."), input_tokens=300, output_tokens=20)
         if "Title for a chat" in last_user_text(kwargs):
             return reply(text("Weekly growth plan"), input_tokens=50, output_tokens=5)
         if agent_of(kwargs) == "Chief":

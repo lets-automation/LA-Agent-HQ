@@ -13,7 +13,10 @@ x-backend: &backend
     # Agent runs execute in the worker container; the API only queues them.
     RUN_MODE: worker
   volumes:
+    # uploads, deliverables, knowledge files, and the embedding model cache (downloaded once, ~120 MB)
     - files:/data/files
+    # docs for scripts/ingest_knowledge.py
+    - ./knowledge:/app/knowledge:ro
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }

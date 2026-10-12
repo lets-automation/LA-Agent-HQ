@@ -29,6 +29,7 @@ from app.runtime import events
 from app.runtime.agent_loop import run_loop
 from app.runtime.context import build_system
 from app.runtime.queue import commit_and_wake, enqueue_run
+from app.services import memory
 from app.services import tasks as task_svc
 from app.tools.base import ToolContext, tools_for
 
@@ -136,7 +137,7 @@ async def execute_run(run_id: int) -> None:
         agent.last_run_at = run.started_at
         brief = await _task_brief(db, focus) if focus else None
         prompt = _work_prompt(brief, focus.id if focus else None, others, duty)
-        system = build_system(agent, company)
+        system = build_system(agent, company, [await memory.context_for(agent.id)])
         agent_id, agent_name, model, allowed = agent.id, agent.name, agent.model, list(agent.tools)
         task_id, conversation_id, trigger = run.task_id, run.conversation_id, run.trigger
         await db.commit()

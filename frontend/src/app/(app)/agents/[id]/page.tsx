@@ -4,11 +4,12 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
-import { ArrowLeft, Brain, Inbox, ListTodo, MessageSquarePlus, Pause, Pencil, Play, UserMinus, Zap } from "lucide-react";
+import { ArrowLeft, Inbox, ListTodo, MessageSquarePlus, Pause, Pencil, Play, UserMinus, Zap, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { AgentForm } from "@/components/agents/agent-form";
 import { AgentStatusBadge } from "@/components/agents/agent-status";
 import { Meter } from "@/components/budget/meter";
+import { MemoryNotes } from "@/components/knowledge/memory-notes";
 import { RunList } from "@/components/runs/run-list";
 import { StatusPill } from "@/components/tasks/pills";
 import {
@@ -34,7 +35,7 @@ import { describeCron } from "@/lib/cron";
 import { ago, usd } from "@/lib/format";
 import type { Agent, AgentSpec, Conversation, RunRow, TaskRow } from "@/lib/types";
 
-function Soon({ icon: Icon, text }: { icon: typeof Brain; text: string }) {
+function Soon({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
   return (
     <div className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center">
       <Icon className="size-6 text-muted-foreground" />
@@ -342,7 +343,10 @@ export default function AgentProfilePage() {
         </TabsContent>
 
         <TabsContent value="memory" className="mt-4">
-          <Soon icon={Brain} text="Notes this agent saves for itself (lessons, preferences, facts) will appear here once memory is switched on." />
+          <MemoryNotes
+            agentId={agent.id}
+            emptyText={`No notes yet. ${agent.name} saves facts and preferences here, and gets a short "lessons learned" note after each finished task.`}
+          />
         </TabsContent>
         <TabsContent value="tasks" className="mt-4">
           <AgentTasks agentId={agent.id} />

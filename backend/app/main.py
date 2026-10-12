@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 import app.tools.all  # noqa: F401  (populate the tool registry)
-from app.api import activity, agents, approvals, auth, budget, chats, company, files, health, hires, tasks, users
+from app.api import activity, agents, approvals, auth, budget, chats, company, files, health, hires, knowledge, tasks, users
 from app.config import get_settings
 from app.db.session import sessionmaker
 from app.runtime import events, scheduler
@@ -60,7 +60,7 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     app.include_router(health.router)
-    for module in (auth, chats, files, budget, company, agents, hires, approvals, tasks, activity, users):
+    for module in (auth, chats, files, budget, company, agents, hires, approvals, tasks, activity, users, knowledge):
         app.include_router(module.router)
     return app
 

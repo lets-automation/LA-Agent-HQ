@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # Repo `config/` folder (pricing.yaml, company_template.yaml). Docker copies it to /app/config.
     config_dir: str = ""
 
+    # Knowledge-base embeddings: e5 (local multilingual model, downloaded once) | hash (offline, lexical only)
+    embeddings: str = "e5"
+
     # Thinking depth for agent calls: low | medium | high | xhigh | max
     llm_effort: str = "medium"
     llm_max_tokens: int = 32000
