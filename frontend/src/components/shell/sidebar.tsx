@@ -8,7 +8,9 @@ import { buttonVariants } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useApprovalsSummary } from "@/hooks/use-agents";
 import { cn } from "@/lib/utils";
+import { AlertsBell } from "./alerts-bell";
 import { ChatList } from "./chat-list";
+import { CompanySwitcher } from "./company-switcher";
 import { NAV } from "./nav";
 import { UserMenu } from "./user-menu";
 
@@ -23,7 +25,9 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <Bot className="size-4" />
         </div>
         <span className="font-semibold tracking-tight">LA Agent HQ</span>
+        <AlertsBell onNavigate={onNavigate} />
       </div>
+      <CompanySwitcher onNavigate={onNavigate} />
 
       <div className="px-3">
         <Link href="/" onClick={onNavigate} className={cn(buttonVariants({ variant: "outline" }), "w-full justify-start gap-2")}>

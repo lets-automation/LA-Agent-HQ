@@ -11,9 +11,23 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from app.config import get_settings
+from app.db import tenancy
 from app.db.session import sessionmaker
 from app.llm.gateway import spent_this_month
-from app.models import Agent, Approval, ApprovalStatus, Company, Deliverable, HireRequest, HireStatus, Lead, LLMUsage, Run, RunStatus, Task, TaskStatus
+from app.models import (
+    Agent,
+    Approval,
+    ApprovalStatus,
+    Deliverable,
+    HireRequest,
+    HireStatus,
+    Lead,
+    LLMUsage,
+    Run,
+    RunStatus,
+    Task,
+    TaskStatus,
+)
 from app.tools.base import Tool, ToolContext, register
 
 
@@ -38,7 +52,7 @@ async def build_report(period: str = "today") -> str:
         leads = (await db.execute(select(Lead).where(Lead.created_at >= since))).scalars().all()
         pending = (await db.execute(select(Approval).where(Approval.status == ApprovalStatus.pending))).scalars().all()
         hires = (await db.execute(select(func.count()).select_from(HireRequest).where(HireRequest.status == HireStatus.pending))).scalar_one()
-        company = (await db.execute(select(Company))).scalars().first()
+        company = await tenancy.current_row(db)
     month = await spent_this_month()
 
     per_agent: dict[int, Counter[str]] = defaultdict(Counter)

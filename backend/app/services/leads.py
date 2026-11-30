@@ -183,4 +183,7 @@ def lead_out(lead: Lead) -> dict[str, Any]:
     out["created_at"] = lead.created_at.isoformat() if lead.created_at else None
     out["updated_at"] = lead.updated_at.isoformat() if lead.updated_at else None
     out["last_contacted_at"] = lead.last_contacted_at.isoformat() if lead.last_contacted_at else None
+    out["last_inbound_at"] = lead.last_inbound_at.isoformat() if lead.last_inbound_at else None
+    out["followup_step"] = lead.followup_step or 0
+    out["next_followup_at"] = lead.next_followup_at.isoformat() if lead.next_followup_at else None
     return out

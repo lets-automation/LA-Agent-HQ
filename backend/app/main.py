@@ -11,8 +11,34 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 import app.tools.all  # noqa: F401  (populate the tool registry)
-from app.api import activity, agents, approvals, auth, budget, chats, company, files, health, hires, knowledge, leads, tasks, users
+from app.api import (
+    activity,
+    agents,
+    alerts,
+    approvals,
+    auth,
+    budget,
+    chats,
+    companies,
+    company,
+    engines,
+    files,
+    health,
+    hires,
+    integrations,
+    knowledge,
+    leads,
+    mcp,
+    missions,
+    quality,
+    routines,
+    skills,
+    tasks,
+    telegram,
+    users,
+)
 from app.config import get_settings
+from app.db import tenancy
 from app.db.session import sessionmaker
 from app.runtime import events, scheduler
 from app.services import ratelimit
@@ -34,8 +60,9 @@ API_REQUESTS_PER_MIN = 600  # per IP, all /api routes together (generous: the UI
 async def first_run_setup() -> None:
     """Company row + starter agents (no-ops after the first start)."""
     async with sessionmaker()() as db:
-        await ensure_company(db)
-        await seed_agents(db)
+        company = await ensure_company(db)
+        with tenancy.use_company(company.id):
+            await seed_agents(db)
 
 
 @asynccontextmanager
@@ -51,6 +78,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         background.append(asyncio.create_task(events.relay_from_redis()))  # live activity from the worker
     elif s.scheduler_enabled:
         background.append(asyncio.create_task(scheduler.run_forever()))  # heartbeats in-process
+    if s.telegram_bot_token:  # Board bot: long polling + event notifications (API process only)
+        from app.services import telegram as telegram_svc
+
+        background.append(asyncio.create_task(telegram_svc.run_forever()))
+        background.append(asyncio.create_task(telegram_svc.notify_forever()))
     yield
     for task in background:
         task.cancel()
@@ -73,7 +105,8 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(health.router)
-    for module in (auth, chats, files, budget, company, agents, hires, approvals, tasks, activity, users, knowledge, leads):
+    for module in (auth, chats, files, budget, company, agents, hires, approvals, tasks, activity, users, knowledge, leads, engines, alerts,
+                   integrations, routines, telegram, mcp, skills, quality, companies, missions):
         app.include_router(module.router)
     return app
 

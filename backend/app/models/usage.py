@@ -6,9 +6,10 @@ from sqlalchemy import Float, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
+from app.db.tenancy import CompanyScoped
 
 
-class LLMUsage(TimestampMixin, Base):
+class LLMUsage(CompanyScoped, TimestampMixin, Base):
     """`created_at` is the call time. task/run/conversation ids are plain ints: cost history outlives deletions."""
 
     __tablename__ = "llm_usage"

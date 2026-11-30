@@ -108,9 +108,17 @@ async def commit_and_wake(db: AsyncSession) -> None:
     """Commit, then queue an inbox run for every agent `notify()` touched, and record lessons for finished tasks."""
     wake: set[int] = db.info.pop("wake", set())
     lessons: set[int] = db.info.pop("lessons", set())
+    missions: set[int] = db.info.pop("missions", set())
     await db.commit()
     for agent_id in sorted(wake):
         await enqueue_run(agent_id, "inbox")
+    if missions:
+        from app.models import Mission
+
+        for mission_id in sorted(missions):
+            m = await db.get(Mission, mission_id)
+            if m is not None and m.lead_agent_id:
+                await enqueue_run(m.lead_agent_id, "mission", note=f"mission:{mission_id}")
     if lessons:
         from app.services.memory import record_lesson  # memory -> gateway -> models; keep this module light
 

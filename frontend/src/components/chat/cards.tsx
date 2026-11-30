@@ -7,6 +7,7 @@ import { HireCard } from "@/components/agents/hire-review";
 import { ApprovalCard } from "@/components/approvals/approval-review";
 import { StatusPill } from "@/components/tasks/pills";
 import { Skeleton } from "@/components/ui/skeleton";
+import { MissionCard } from "./mission-card";
 import type { Card, TaskRow } from "@/lib/types";
 
 /** Inline cards an agent produces in chat. Each kind registers its renderer here. */
@@ -59,6 +60,8 @@ function ChatCard({ card }: { card: Card }) {
       return <HireCard hireId={Number(card.hire_id)} />;
     case "approval":
       return <ApprovalCard approvalId={Number(card.approval_id)} />;
+    case "mission":
+      return <MissionCard missionId={Number(card.mission_id)} />;
     case "task":
       return <TaskCard taskId={Number(card.task_id)} title={String(card.title ?? "")} />;
     case "deliverable":

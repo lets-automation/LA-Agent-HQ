@@ -44,14 +44,20 @@ async def approve(db: AsyncSession, approval: Approval, *, user_id: int, edits: 
         raise ApprovalError(f"This action was already {approval.status.value}.")
     tool = REGISTRY.get(approval.action_type)
     if tool is None:
-        raise ApprovalError(f"Unknown action {approval.action_type}.")
+        from app.services import mcp as mcp_svc  # local: mcp imports the tool registry too
+
+        found = await mcp_svc.find(approval.action_type)
+        tool = mcp_svc.make_tool(*found) if found else None
+    if tool is None:
+        raise ApprovalError(f"Unknown action {approval.action_type} (was the connected app removed?).")
     try:
         args = tool.input_model.model_validate({**approval.payload_json, **(edits or {})})
     except ValidationError as exc:
         raise ApprovalError("The edited action isn't valid: " + "; ".join(e["msg"] for e in exc.errors())) from exc
     approval.payload_json, approval.preview = args.model_dump(mode="json"), tool.preview(args) or approval.preview
     approval.decided_by, approval.decided_at, approval.comment = user_id, utcnow(), comment.strip()
-    ctx = ToolContext(agent_id=approval.agent_id or 0, run_id=approval.run_id, task_id=approval.task_id, conversation_id=approval.conversation_id)
+    ctx = ToolContext(agent_id=approval.agent_id or 0, run_id=approval.run_id, task_id=approval.task_id,
+                      conversation_id=approval.conversation_id, approval_id=approval.id)  # fmt: skip
     try:
         approval.result = (await tool.handler(ctx, args))[:4000]
         approval.status = ApprovalStatus.executed

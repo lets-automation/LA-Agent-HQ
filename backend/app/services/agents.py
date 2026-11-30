@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from croniter import croniter
@@ -64,8 +65,11 @@ def validate_cron(expr: str | None) -> str | None:
     return expr
 
 
+MCP_GRANT = re.compile(r"^mcp:[a-z][a-z0-9_]{1,30}$")  # a whole connected app (services/mcp.py)
+
+
 def validate_tools(tools: list[str]) -> list[str]:
-    unknown = sorted(set(tools) - set(all_tool_names()))
+    unknown = sorted(t for t in set(tools) - set(all_tool_names()) if not MCP_GRANT.match(t))
     if unknown:
         raise AgentRuleError(f"Unknown tools: {', '.join(unknown)}.")
     return sorted(set(tools))
@@ -156,6 +160,9 @@ async def create_agent(db: AsyncSession, spec: AgentSpec, created_by: str) -> Ag
     agent = Agent(**spec.model_dump(), created_by=created_by)
     db.add(agent)
     await db.flush()
+    from app.services import revisions  # version 1 of the agent's config (local import: revisions uses this module)
+
+    await revisions.record(db, agent, None, changed_by=created_by[:40], reason="Created")
     return agent
 
 
@@ -166,3 +173,48 @@ async def notify(db: AsyncSession, agent_id: int, kind: InboxKind, body: str, re
     await db.flush()
     db.info.setdefault("wake", set()).add(agent_id)
     return item
+
+
+ROSTER_MAX_CHARS = 5000
+
+
+async def roster_text(db: AsyncSession, viewer_id: int | None) -> str:
+    """The live team as an org tree, for every agent's system context (so agents delegate to people who exist
+    and don't propose hiring someone the company already has)."""
+    from app.models import Task, TaskStatus  # local: keep this module's import surface small
+
+    agents = {a.id: a for a in (await db.execute(select(Agent).where(Agent.status != AgentStatus.terminated))).scalars()}
+    open_tasks = dict((await db.execute(
+        select(Task.assignee_agent_id, func.count()).where(Task.status.in_((TaskStatus.todo, TaskStatus.in_progress, TaskStatus.review,
+                                                                            TaskStatus.blocked)))
+        .group_by(Task.assignee_agent_id))).all())  # fmt: skip
+    children: dict[int | None, list[Agent]] = {}
+    for a in agents.values():
+        parent = a.manager_id if a.manager_id in agents else None
+        children.setdefault(parent, []).append(a)
+    lines: list[str] = []
+
+    def walk(parent: int | None, depth: int) -> None:
+        for a in sorted(children.get(parent, []), key=lambda x: (not x.is_chief, x.name)):
+            bits = [a.title or "agent"]
+            if a.status != AgentStatus.active:
+                bits.append(a.status.value.upper())
+            if open_tasks.get(a.id):
+                bits.append(f"{open_tasks[a.id]} open task(s)")
+            role = " ".join((a.role_description or "").split())[:140]
+            you = " (you)" if a.id == viewer_id else ""
+            lines.append(f"{'  ' * depth}- {a.name}{you}: {', '.join(bits)}" + (f". {role}" if role else ""))
+            walk(a.id, depth + 1)
+
+    walk(None, 0)
+    text = "\n".join(lines)
+    if len(text) > ROSTER_MAX_CHARS:
+        text = text[:ROSTER_MAX_CHARS] + "\n… (call team_list for the full team)"
+    viewer = agents.get(viewer_id) if viewer_id else None
+    lead = ("\n\nAs the Chief: when the Board asks for something that needs more than one specialist, plan it with "
+            "mission_start (parallel steps, dependencies, a hire if nobody fits) instead of doing everything yourself; "
+            "for a quick question just answer." if viewer is not None and viewer.is_chief else "")  # fmt: skip
+    return (
+        "Your team right now (the Board is at the top; indentation = reports to). Use these exact names when assigning "
+        "tasks or messaging, and check here before proposing a hire: only hire for a skill nobody below has.\n" + text + lead
+    )

@@ -8,7 +8,8 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, AgentStatus, Company, Goal, InboxKind, LLMUsage, Task, TaskComment, TaskPriority, TaskStatus
+from app.db import tenancy
+from app.models import Agent, AgentStatus, Goal, InboxKind, LLMUsage, Task, TaskComment, TaskPriority, TaskStatus
 from app.services.agents import notify
 
 OPEN_STATUSES = (TaskStatus.backlog, TaskStatus.todo, TaskStatus.in_progress, TaskStatus.blocked)
@@ -34,7 +35,7 @@ async def goal_chain(db: AsyncSession, goal_id: int | None) -> list[dict[str, An
             break
         chain.append({"id": g.id, "kind": g.kind.value, "title": g.title})
         goal_id = g.parent_id
-    company = (await db.execute(select(Company))).scalars().first()
+    company = await tenancy.current_row(db)
     mission = [{"id": None, "kind": "mission", "title": company.mission}] if company else []
     return mission + chain[::-1]
 
@@ -101,6 +102,10 @@ async def actor_name(db: AsyncSession, created_by: str) -> str:
     if kind == "agent" and ident is not None:
         a = await db.get(Agent, ident)
         return a.name if a else "an agent"
+    if kind == "routine":
+        return "a routine"
+    if kind == "system":
+        return {"whatsapp": "an incoming WhatsApp message", "followups": "the follow-up schedule"}.get(created_by.partition(":")[2], "the system")
     return "the Board"
 
 
@@ -113,6 +118,11 @@ async def set_status(
         task.result_summary = result_summary.strip()
     if status == TaskStatus.done:  # the assignee gets a short "lessons learned" note (after commit)
         db.info.setdefault("lessons", set()).add(task.id)
+    if task.mission_id:  # mission steps: the mission engine starts what's next / the Chief's final combine
+        from app.services import missions  # local: missions imports this module
+
+        await missions.on_step_status(db, task)
+        return
     if status not in (TaskStatus.review, TaskStatus.done, TaskStatus.blocked):
         return
     kind, creator_id = parse_actor(task.created_by)
@@ -133,6 +143,8 @@ async def add_comment(db: AsyncSession, task: Task, *, author_type: str, author_
     if author_type == "agent":
         a = await db.get(Agent, author_id)
         author = a.name if a else "An agent"
+    elif author_type == "system":
+        author = "An update"
     else:
         author = "The Board"
     targets: set[int] = set()

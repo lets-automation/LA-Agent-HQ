@@ -27,6 +27,7 @@ export type ChatMessage = {
   error: string | null;
   cost_usd: number;
   created_at: string | null;
+  feedback?: 1 | -1 | null;
 };
 
 export type ChatEvent =
@@ -108,7 +109,7 @@ export type Hire = {
   decided_at: string | null;
 };
 
-export type ToolInfo = { name: string; description: string; side_effect: "read" | "write" | "external" };
+export type ToolInfo = { name: string; description: string; side_effect: "read" | "write" | "external" | "app" };
 
 export type ModelTier = { tier: "chief" | "worker" | "cheap"; model: string; label: string };
 
@@ -217,6 +218,7 @@ export type SystemInfo = {
   limits: Record<string, number>;
   auto_approve_hires: boolean;
   run_mode: string;
+  llm_backend: string;
   timezone: string;
   integrations: Record<string, boolean>;
 };
@@ -262,6 +264,185 @@ export type LeadRow = {
   created_at: string | null;
   updated_at: string | null;
   last_contacted_at: string | null;
+  last_inbound_at?: string | null;
+  followup_step?: number;
+  next_followup_at?: string | null;
 };
+export type LeadMessageRow = { id: number; channel: "whatsapp" | "email"; direction: "in" | "out"; body: string; approval_id: number | null; created_at: string | null };
+export type FollowupSettings = {
+  enabled: boolean;
+  delays_hours: number[];
+  agent_id: number | null;
+  inbound?: { generic: boolean; meta: boolean; cloud_send: boolean; webhook_send: boolean; template: string | null };
+};
+export type TelegramStatus = { configured: boolean; bot: string | null; linked: boolean; username: string | null };
+export type RoutineRow = {
+  id: number;
+  name: string;
+  instruction: string;
+  agent_id: number | null;
+  agent_name: string | null;
+  cron: string | null;
+  enabled: boolean;
+  skip_if_open: boolean;
+  priority: "low" | "medium" | "high" | "urgent";
+  goal_id: number | null;
+  webhook: boolean;
+  webhook_path: string | null;
+  last_fired_at: string | null;
+  runs: number;
+  last_status: string | null;
+  last_task_id: number | null;
+  created_at: string | null;
+};
+export type RoutineRun = { id: number; title: string; status: string; result_summary: string; created_at: string | null; updated_at: string | null };
 
 export type LeadList = { leads: LeadRow[]; counts: Record<LeadStatus, number>; industries: string[]; cities: string[] };
+
+export type EngineId = "api" | "claude-cli" | "codex-cli";
+export type EngineTier = "chief" | "worker" | "cheap";
+export type EngineModel = { id: string; name: string; description: string; resolved?: string | null };
+export type EngineLimitWindow = { key: string; label: string; used_percent: number; resets_at: string | null };
+export type EngineLimits = { status?: string | null; windows: EngineLimitWindow[]; plan?: string | null; credits?: string | null; updated_at?: string | null };
+export type EngineLogin = {
+  engine: EngineId;
+  state: "starting" | "waiting" | "verifying" | "done" | "failed" | "cancelled" | "none";
+  url?: string | null;
+  user_code?: string | null;
+  error?: string | null;
+  expires_in?: number;
+};
+export type CliEngineStatus = {
+  installed: boolean;
+  logged_in: boolean;
+  account: { email: string | null; plan: string | null; org?: string | null } | null;
+  models: EngineModel[];
+  unavailable_models: EngineModel[];
+  limits: EngineLimits | null;
+  login: EngineLogin | null;
+  tier_models: Partial<Record<EngineTier, string>>;
+  error?: string;
+};
+export type EnginesOverview = {
+  active: EngineId;
+  env_default: string;
+  agent_models: Record<EngineTier, string>;
+  guard: GuardSettings;
+  client?: boolean;
+  key_env?: string | null;
+  engines: { api: { configured: boolean }; "claude-cli": CliEngineStatus; "codex-cli": CliEngineStatus };
+};
+
+export type AlertRow = {
+  id: number;
+  kind: string;
+  level: "info" | "warning" | "critical";
+  title: string;
+  body: string;
+  link: string | null;
+  created_at: string | null;
+  read: boolean;
+};
+export type PlanGuard = {
+  active: EngineId;
+  engine: EngineId;
+  level: "ok" | "warning" | "hold" | "fallback" | "limited";
+  used_percent: number;
+  window: string | null;
+  resets_at: string | null;
+  resets_local: string | null;
+  active_name: string;
+  engine_name: string;
+};
+export type GuardSettings = { fallback: EngineId[]; warn_percent: number; hold_percent: number; switch_percent: number };
+export type AgentRevisionRow = {
+  id: number;
+  version: number;
+  changed_by: string;
+  reason: string;
+  changes: Record<string, { old: unknown; new: unknown }>;
+  created_at: string | null;
+};
+
+export type McpPolicy = "allow" | "ask" | "off";
+export type McpServerRow = {
+  id: number;
+  slug: string;
+  label: string;
+  transport: "http" | "stdio";
+  url: string | null;
+  command: string | null;
+  args: string[];
+  headers: Record<string, string>;
+  env: Record<string, string>;
+  enabled: boolean;
+  tools: { name: string; description: string; read_only: boolean; destructive: boolean; policy: McpPolicy }[];
+  last_error: string | null;
+  refreshed_at: string | null;
+  agent_tool: string;
+};
+export type SkillTestInput = { name: string; input: string };
+export type SkillResult = { name: string; output: string; error: string | null; at: string; agent: string | null };
+export type SkillRow = {
+  id: number;
+  name: string;
+  description: string;
+  version: number;
+  archived: boolean;
+  agents: { id: number; name: string }[];
+  updated_at: string | null;
+  instructions?: string;
+  test_inputs?: SkillTestInput[];
+  last_results?: SkillResult[];
+  versions?: { version: number; note: string; changed_by: string; created_at: string | null }[];
+};
+export type EvalRunRow = {
+  id: number;
+  case_id: number;
+  agent_version: number | null;
+  status: "running" | "done" | "error";
+  output: string;
+  score: number | null;
+  passed: boolean | null;
+  notes: string;
+  error: string | null;
+  cost_usd: number;
+  created_at: string | null;
+};
+export type EvalCaseRow = { id: number; name: string; prompt: string; criteria: string; created_by: string; created_at: string | null; runs: EvalRunRow[] };
+
+export type CompanyRow = {
+  id: number;
+  name: string;
+  mission: string;
+  primary: boolean;
+  current: boolean;
+  paused: boolean;
+  agents: number;
+  key_env: string | null;
+  key_set: boolean;
+};
+
+export type MissionStep = {
+  n: number;
+  task_id: number;
+  title: string;
+  state: "waiting" | "waiting_hire" | "todo" | "in_progress" | "review" | "done" | "blocked" | "backlog";
+  agent: { id: number; name: string; avatar: string } | null;
+  depends_on: number[];
+  waiting_hire_id: number | null;
+  result: string;
+};
+export type MissionRow = {
+  id: number;
+  title: string;
+  brief: string;
+  status: "running" | "synthesizing" | "done" | "cancelled";
+  conversation_id: number | null;
+  lead: { id: number; name: string; avatar: string } | null;
+  final_output: string;
+  progress: { done: number; total: number };
+  steps: MissionStep[];
+  created_at: string | null;
+  finished_at: string | null;
+};

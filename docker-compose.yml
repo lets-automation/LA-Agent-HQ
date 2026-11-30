@@ -27,6 +27,8 @@ x-backend: &backend
   volumes:
     # uploads, deliverables, knowledge files, and the embedding model cache (downloaded once, ~120 MB)
     - files:/data/files
+    # Claude Code / Codex CLI logins (LLM_BACKEND=claude-cli / codex-cli), shared by api + worker
+    - cli:/data/cli
     # docs for scripts/ingest_knowledge.py
     - ./knowledge:/app/knowledge:ro
   depends_on:
@@ -97,3 +99,4 @@ volumes:
   pgdata:
   redisdata:
   files:
+  cli:

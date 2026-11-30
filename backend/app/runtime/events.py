@@ -32,7 +32,9 @@ def _fan_out(event: dict[str, Any]) -> None:
 
 async def publish(event: dict[str, Any]) -> None:
     """Send an event to every live subscriber (and to the API process when running in the worker)."""
-    event = {"ts": utcnow().isoformat(), **event}
+    from app.db.tenancy import current_company
+
+    event = {"ts": utcnow().isoformat(), "company_id": current_company.get(), **event}
     if get_settings().run_mode == "worker" and _is_worker:
         try:
             await get_redis().publish(CHANNEL, json.dumps(event, default=str))

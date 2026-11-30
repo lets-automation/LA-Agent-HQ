@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from app.db.session import sessionmaker
 from app.models import Agent, AgentStatus, InboxKind
 from app.runtime.queue import commit_and_wake
+from app.services import revisions
 from app.services.agents import AgentRuleError, AgentSpec, notify
 from app.services.hiring import propose
 from app.tools.base import Tool, ToolContext, ToolError, register
@@ -88,7 +89,9 @@ async def _instructions(ctx: ToolContext, args: InstructionsInput) -> str:
             raise ToolError(f"No agent called {args.agent!r}.")
         if agent.id == ctx.agent_id or agent.is_chief:
             raise ToolError("Only the Board can change the Chief's instructions.")
+        before = revisions.snapshot(agent)
         agent.system_prompt = args.system_prompt.strip()
+        await revisions.record(db, agent, before, changed_by=f"agent:{ctx.agent_id}", reason=args.reason[:2000])
         await notify(db, agent.id, InboxKind.message, f"Your instructions were updated: {args.reason}")
         await commit_and_wake(db)
     return f"Updated {agent.name}'s instructions."
@@ -115,4 +118,45 @@ register(Tool(
     description="Replace an agent's instructions (system prompt) when its output keeps missing the quality bar.",
     input_model=InstructionsInput, side_effect="write", handler=_instructions,
     status=lambda a: f"Updated {a.agent}'s instructions",
+))  # fmt: skip
+
+
+class TeamInput(BaseModel):
+    include_paused: bool = Field(default=True, description="Also list paused agents")
+
+
+async def _team(ctx: ToolContext, args: TeamInput) -> str:
+    from app.models import Task, TaskStatus
+
+    async with sessionmaker()() as db:
+        agents = list((await db.execute(select(Agent).where(Agent.status != AgentStatus.terminated).order_by(Agent.id))).scalars())
+        counts: dict[tuple[int | None, str], int] = {
+            (aid, st.value if hasattr(st, "value") else str(st)): n
+            for aid, st, n in (await db.execute(select(Task.assignee_agent_id, Task.status, func.count())
+                                                .group_by(Task.assignee_agent_id, Task.status))).all()
+        }  # fmt: skip
+    names = {a.id: a.name for a in agents}
+    lines = []
+    for a in agents:
+        if a.status == AgentStatus.paused and not args.include_paused:
+            continue
+        open_n = sum(counts.get((a.id, s.value), 0) for s in (TaskStatus.todo, TaskStatus.in_progress, TaskStatus.review, TaskStatus.blocked))
+        done_n = counts.get((a.id, TaskStatus.done.value), 0)
+        duties = ", ".join(d.get("name", "duty") for d in a.duties or []) or "none"
+        lines.append(
+            f"## {a.name}{' (you)' if a.id == ctx.agent_id else ''}\n"
+            f"- Title: {a.title or '-'} · status: {a.status.value} · reports to: {names.get(a.manager_id, 'the Board')}\n"
+            f"- Role: {' '.join((a.role_description or '').split())[:400] or '-'}\n"
+            f"- Tools: {', '.join(sorted(a.tools)) or 'none'}\n"
+            f"- Heartbeat: {a.heartbeat_cron or 'on demand'} · duties: {duties}\n"
+            f"- Tasks: {open_n} open, {done_n} done · last run: {a.last_run_at.isoformat() if a.last_run_at else 'never'}"
+        )
+    return "\n\n".join(lines) or "No agents."
+
+
+register(Tool(
+    name="team_list",
+    description="List the company's agents: role, manager, status, tools, schedule and task load. Use it before "
+                "delegating or proposing a hire.",
+    input_model=TeamInput, side_effect="read", handler=_team, status=lambda a: "Checked the team",
 ))  # fmt: skip

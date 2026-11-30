@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utcnow
 from app.models import Agent, Conversation, Message, Role, User
+from app.runtime import events
 
 
 async def board_conversations(db: AsyncSession, agent: Agent, conversation_id: int | None) -> list[Conversation]:
@@ -43,4 +44,5 @@ async def post_to_board(
         conv.updated_at = utcnow()
         msgs.append(m)
     await db.flush()
+    await events.publish({"type": "board_post", "agent_id": agent.id, "agent": agent.name, "text": text.strip()[:4000]})
     return msgs

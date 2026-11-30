@@ -9,3 +9,23 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 150
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "RUF", "ASYNC"]
+ignore = [
+    "E501",    # long lines are deliberate in a few `# fmt: skip` blocks
+    "B008",    # FastAPI's `Depends(...)` / `Query(...)` defaults are the framework's pattern
+    "RUF001", "RUF002", "RUF003",  # typographic characters (…, →, ’) in user-facing text are intended
+    "UP017",   # datetime.timezone.utc reads clearer than datetime.UTC here
+    "ASYNC109", "ASYNC110",  # explicit timeouts / polling loops are intentional (CLI + queue code)
+    "RUF100",  # `noqa` comments document intent for stricter linters (BLE001, S608) we don't run here
+    "UP042",   # `str, Enum` kept on purpose: StrEnum changes how values format in f-strings / JSON
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]

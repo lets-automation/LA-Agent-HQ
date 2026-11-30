@@ -55,6 +55,9 @@ async def approve(
         note = f" Board comment: {hire.comment}" if hire.comment else ""
         await notify(db, hire.proposed_by_agent_id, InboxKind.approval_result,
                      f"Hire approved: {agent.name} ({agent.title}) has joined.{note}", ref_id=hire.id)  # fmt: skip
+    from app.services import missions  # local: missions -> tasks -> agents
+
+    await missions.on_hire_decided(db, hire, agent)
     return agent
 
 
@@ -67,3 +70,6 @@ async def reject(db: AsyncSession, hire: HireRequest, *, user_id: int, comment: 
         why = f" Reason: {hire.comment}" if hire.comment else ""
         await notify(db, hire.proposed_by_agent_id, InboxKind.approval_result,
                      f"Hire rejected: {hire.spec_json.get('name')}.{why}", ref_id=hire.id)  # fmt: skip
+    from app.services import missions
+
+    await missions.on_hire_decided(db, hire, None)

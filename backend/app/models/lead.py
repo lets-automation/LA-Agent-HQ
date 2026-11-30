@@ -5,10 +5,11 @@ from __future__ import annotations
 import enum
 from datetime import datetime
 
-from sqlalchemy import Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import Enum, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin, utcnow
+from app.db.tenancy import CompanyScoped
 
 
 class LeadStatus(str, enum.Enum):
@@ -22,8 +23,10 @@ class LeadStatus(str, enum.Enum):
     lost = "lost"
 
 
-class Lead(TimestampMixin, Base):
+class Lead(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "lead"
+    __table_args__ = (UniqueConstraint("company_id", "website_key", name="uq_lead_company_website"),
+                      UniqueConstraint("company_id", "phone_key", name="uq_lead_company_phone"))
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     company: Mapped[str] = mapped_column(String(200), index=True)
@@ -40,8 +43,12 @@ class Lead(TimestampMixin, Base):
     owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
     created_by: Mapped[str] = mapped_column(String(40), default="human")  # "agent:<id>" | "user:<id>"
     last_contacted_at: Mapped[datetime | None] = mapped_column(AwareDateTime())
+    last_inbound_at: Mapped[datetime | None] = mapped_column(AwareDateTime())  # their last message (WhatsApp 24 h window)
+    # Follow-up sequence: messages sent since their last reply, and when the next follow-up is due (None = none).
+    followup_step: Mapped[int] = mapped_column(Integer, default=0)
+    next_followup_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), index=True)
     updated_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow, onupdate=utcnow)
     # Dedupe keys (NULLs don't collide in a unique index on Postgres or SQLite).
-    website_key: Mapped[str | None] = mapped_column(String(200), unique=True)
-    phone_key: Mapped[str | None] = mapped_column(String(20), unique=True)
+    website_key: Mapped[str | None] = mapped_column(String(200))
+    phone_key: Mapped[str | None] = mapped_column(String(20))
     name_key: Mapped[str] = mapped_column(String(300), index=True)  # normalised company|city, for leads with no web/phone

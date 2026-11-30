@@ -6,10 +6,11 @@ import enum
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Enum, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Enum, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin
+from app.db.tenancy import CompanyScoped
 
 
 class AgentStatus(str, enum.Enum):
@@ -18,11 +19,12 @@ class AgentStatus(str, enum.Enum):
     terminated = "terminated"
 
 
-class Agent(TimestampMixin, Base):
+class Agent(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "agent"
+    __table_args__ = (UniqueConstraint("company_id", "name", name="uq_agent_company_name"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(80), unique=True)
+    name: Mapped[str] = mapped_column(String(80))
     title: Mapped[str] = mapped_column(String(120), default="")
     role_description: Mapped[str] = mapped_column(Text, default="")
     system_prompt: Mapped[str] = mapped_column(Text, default="")
@@ -30,7 +32,7 @@ class Agent(TimestampMixin, Base):
     # NULL = reports to the Board (the human).
     manager_id: Mapped[int | None] = mapped_column(ForeignKey("agent.id", ondelete="SET NULL"), index=True)
     tools: Mapped[list[str]] = mapped_column(JSON, default=list)
-    skills: Mapped[list[str]] = mapped_column(JSON, default=list)
+    skills: Mapped[list[int]] = mapped_column(JSON, default=list)  # Skill ids (services/skills.py)
     heartbeat_cron: Mapped[str | None] = mapped_column(String(100))
     # [{name, cron, instruction}] scheduled jobs; a due duty counts as work for the heartbeat.
     duties: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)

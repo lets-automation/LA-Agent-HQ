@@ -25,19 +25,29 @@ def _render_item(type_: str, obj: object, _autogen_context: object) -> str | boo
     return False
 
 
+# Created by hand in migration 0006 on Postgres only (pgvector HNSW). Not in the models (SQLite can't have it),
+# so autogenerate must neither report it as drift nor ever generate a DROP for it.
+DB_ONLY_INDEXES = {"ix_knowledge_chunk_embedding"}
+
+
+def _include_object(_obj: object, name: str | None, type_: str, _reflected: bool, _compare_to: object) -> bool:
+    return not (type_ == "index" and name in DB_ONLY_INDEXES)
+
+
 def _url() -> str:
     return config.attributes.get("url") or get_settings().database_url
 
 
 def run_migrations_offline() -> None:
-    context.configure(url=_url(), target_metadata=target_metadata, literal_binds=True, render_as_batch=True, render_item=_render_item)
+    context.configure(url=_url(), target_metadata=target_metadata, literal_binds=True, render_as_batch=True, render_item=_render_item,
+                      include_object=_include_object)  # fmt: skip
     with context.begin_transaction():
         context.run_migrations()
 
 
 def _do_run(connection) -> None:  # type: ignore[no-untyped-def]
     context.configure(connection=connection, target_metadata=target_metadata, render_as_batch=True, compare_type=True,
-                      render_item=_render_item)  # fmt: skip
+                      render_item=_render_item, include_object=_include_object)  # fmt: skip
     with context.begin_transaction():
         context.run_migrations()
 

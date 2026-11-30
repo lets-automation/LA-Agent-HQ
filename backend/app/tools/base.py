@@ -34,6 +34,8 @@ class ToolContext:
     # True while the Board is reading this run live in a chat (then answer directly instead of report_to_board).
     live_chat: bool = False
     emit: Emit = _no_emit
+    # Set while an approved external action is being performed.
+    approval_id: int | None = None
     # Inline chat cards produced during this run (persisted on the chat message).
     cards: list[dict[str, Any]] = field(default_factory=list)
 
@@ -93,10 +95,22 @@ def server_tool(name: str, model: str) -> dict[str, Any]:
     return {"type": "web_fetch_20260209" if dynamic else "web_fetch_20250910", "name": "web_fetch", "max_uses": 5}
 
 
+# Tools every agent gets, whatever its allowlist says.
+ALWAYS_ALLOWED = ("team_list", "team_message")
+# Tools every Chief gets (it leads missions).
+CHIEF_TOOLS = ("mission_start",)
+
+
+def granted(agent: Any) -> list[str]:
+    """The tool names this agent may use: its allowlist + the always-on tools (+ the Chief's)."""
+    extra = CHIEF_TOOLS if getattr(agent, "is_chief", False) else ()
+    return sorted(set(agent.tools or []) | set(ALWAYS_ALLOWED) | set(extra))
+
+
 def tools_for(allowed: list[str], model: str) -> list[dict[str, Any]]:
     """API tool definitions for an agent, in a stable order (keeps the prompt-cache prefix stable)."""
     out: list[dict[str, Any]] = []
-    for name in sorted(set(allowed)):
+    for name in sorted(set(allowed) | set(ALWAYS_ALLOWED)):
         if name in SERVER_TOOL_NAMES:
             out.append(server_tool(name, model))
         elif name in REGISTRY:

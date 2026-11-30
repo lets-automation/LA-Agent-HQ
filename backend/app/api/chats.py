@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import current_user
 from app.db.base import utcnow
 from app.db.session import get_db
-from app.models import Agent, AgentStatus, Conversation, Message, UploadedFile, User
+from app.models import Agent, AgentStatus, Conversation, Feedback, Message, UploadedFile, User
 from app.runtime.chat import message_out, start_turn
 from app.services import ratelimit
 from app.services.seed import get_chief
@@ -87,8 +87,11 @@ async def get_conversation(conversation_id: int, user: User = Depends(current_us
     conv = await _own(db, user, conversation_id)
     agent = await db.get(Agent, conv.agent_id)
     assert agent is not None
-    msgs = (await db.execute(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id))).scalars()
-    return {"conversation": _conv_out(conv, agent).model_dump(), "messages": [message_out(m) for m in msgs]}
+    msgs = list((await db.execute(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id))).scalars())
+    ratings = dict((await db.execute(select(Feedback.message_id, Feedback.rating).where(
+        Feedback.user_id == user.id, Feedback.message_id.in_([m.id for m in msgs])))).all()) if msgs else {}  # fmt: skip
+    return {"conversation": _conv_out(conv, agent).model_dump(),
+            "messages": [message_out(m) | {"feedback": ratings.get(m.id)} for m in msgs]}  # fmt: skip
 
 
 @router.patch("/{conversation_id}", response_model=ConversationOut)

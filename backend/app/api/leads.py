@@ -10,13 +10,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import admin_user, current_user
+from app.config import get_settings
+from app.db import tenancy
 from app.db.base import utcnow
 from app.db.session import get_db
-from app.models import Lead, LeadStatus, User
+from app.models import Agent, Lead, LeadMessage, LeadStatus, User
 from app.services import leads as svc
-from app.services import ratelimit
+from app.services import outreach, ratelimit
 
 router = APIRouter(prefix="/api/leads", tags=["leads"])
 
@@ -143,3 +146,56 @@ async def export_csv(status: LeadStatus | None = None, q: str | None = None, ind
     stamp = utcnow().strftime("%Y%m%d")
     return Response(svc.to_csv(list(leads)), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="leads-{stamp}.csv"'})  # fmt: skip
+
+
+# --- conversations & follow-ups (Phase B) ----------------------------------------------------------------------------
+
+
+@router.get("/followups")
+async def followup_settings(_user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    company = await tenancy.current_row(db)
+    s = get_settings()
+    return {**outreach.followup_settings(company),
+            "inbound": {"generic": bool(s.whatsapp_inbound_token), "meta": bool(s.whatsapp_app_secret and s.whatsapp_verify_token),
+                        "cloud_send": bool(s.whatsapp_cloud_token and s.whatsapp_phone_number_id),
+                        "webhook_send": bool(s.whatsapp_webhook_url), "template": s.whatsapp_template_name or None}}  # fmt: skip
+
+
+class FollowupIn(BaseModel):
+    enabled: bool = True
+    delays_hours: list[int] = Field(default_factory=lambda: [24, 48, 168], min_length=1, max_length=6)
+    agent_id: int | None = None
+
+
+@router.put("/followups")
+async def set_followups(body: FollowupIn, _admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    if any(h < 1 or h > 24 * 60 for h in body.delays_hours):
+        raise HTTPException(400, "Each wait must be between 1 hour and 60 days.")
+    company = await tenancy.current_row(db)
+    if company is None:
+        raise HTTPException(503, "The company isn't set up yet.")
+    if body.agent_id is not None and await db.get(Agent, body.agent_id) is None:
+        raise HTTPException(400, "That agent doesn't exist.")
+    company.settings_json = {**(company.settings_json or {}), "followups": body.model_dump()}
+    flag_modified(company, "settings_json")
+    await db.commit()
+    return outreach.followup_settings(company)
+
+
+@router.get("/{lead_id}/messages")
+async def lead_messages(lead_id: int, _user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    lead = await db.get(Lead, lead_id)
+    if lead is None:
+        raise HTTPException(404, "Lead not found.")
+    rows = (await db.execute(select(LeadMessage).where(LeadMessage.lead_id == lead_id).order_by(LeadMessage.id).limit(500))).scalars()
+    return {"lead": svc.lead_out(lead), "messages": [outreach.message_out(m) for m in rows]}
+
+
+@router.post("/{lead_id}/followups/stop")
+async def stop_followups(lead_id: int, _user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    lead = await db.get(Lead, lead_id)
+    if lead is None:
+        raise HTTPException(404, "Lead not found.")
+    lead.next_followup_at = None
+    await db.commit()
+    return svc.lead_out(lead)

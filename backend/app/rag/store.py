@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import delete, select, text
 
+from app.db import tenancy
 from app.db.session import sessionmaker
 from app.models import DocStatus, KnowledgeChunk, KnowledgeDoc
 from app.rag.embeddings import get_embedder
@@ -104,9 +105,10 @@ async def search(query: str, k: int = 5) -> list[Hit]:
                 text(
                     "SELECT c.doc_id, d.title, c.idx, c.text, 1 - (c.embedding <=> CAST(:q AS vector)) AS score "
                     "FROM knowledge_chunk c JOIN knowledge_doc d ON d.id = c.doc_id "
-                    "WHERE d.status = 'ready' AND d.embedder = :emb ORDER BY c.embedding <=> CAST(:q AS vector) LIMIT :k"
+                    "WHERE d.status = 'ready' AND d.embedder = :emb AND (CAST(:cid AS INTEGER) IS NULL OR d.company_id = :cid) "
+                    "ORDER BY c.embedding <=> CAST(:q AS vector) LIMIT :k"
                 ),
-                {"q": json.dumps(qv), "emb": embedder.name, "k": k},
+                {"q": json.dumps(qv), "emb": embedder.name, "k": k, "cid": tenancy.current_company.get()},
             )
             return [Hit(r.doc_id, r.title, r.idx, r.text, round(float(r.score), 3)) for r in rows]
         rows = (await db.execute(

@@ -6,14 +6,15 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import admin_user, current_user
 from app.config import get_settings
+from app.db import tenancy
 from app.db.session import get_db
 from app.models import Company, User
 from app.runtime import events
+from app.services import engines
 
 router = APIRouter(prefix="/api/company", tags=["company"])
 
@@ -35,7 +36,7 @@ class CompanyPatch(BaseModel):
 
 
 async def _company(db: AsyncSession) -> Company:
-    return (await db.execute(select(Company))).scalars().one()
+    return await tenancy.current_row(db)
 
 
 def _out(c: Company) -> CompanyOut:
@@ -71,7 +72,7 @@ async def patch_company(body: CompanyPatch, _admin: User = Depends(admin_user), 
 
 
 @router.get("/system")
-async def system(_user: User = Depends(current_user)) -> dict[str, Any]:
+async def system(db: AsyncSession = Depends(get_db), _user: User = Depends(current_user)) -> dict[str, Any]:
     """Read-only facts from .env (limits, models, integrations) for the Settings page. No secrets."""
     s = get_settings()
     key = s.anthropic_api_key
@@ -81,8 +82,9 @@ async def system(_user: User = Depends(current_user)) -> dict[str, Any]:
                    "max_run_minutes": s.max_run_minutes, "max_runs_per_hour": s.max_runs_per_hour, "max_users": s.max_users},
         "auto_approve_hires": s.auto_approve_hires,
         "run_mode": s.run_mode,
+        "llm_backend": engines.active_engine(await tenancy.current_row(db)),
         "timezone": s.timezone,
-        "integrations": {"anthropic": bool(key) and not key.startswith("sk-ant-REPLACE"),
+        "integrations": {"anthropic_api_key": bool(key) and not key.startswith("sk-ant-REPLACE"),
                          "whatsapp": bool(s.whatsapp_webhook_url), "email_smtp": bool(s.smtp_host and s.smtp_from),
                          "linkedin_webhook": bool(s.linkedin_webhook_url), "claude_code_routine": bool(s.routine_fire_url and s.routine_fire_token)},
     }  # fmt: skip

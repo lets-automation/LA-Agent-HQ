@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import useSWR from "swr";
-import { Download, ExternalLink, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Download, ExternalLink, MessagesSquare, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { selectClass } from "@/components/agents/agent-form";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LeadConversation } from "@/components/leads/lead-conversation";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
@@ -59,6 +60,7 @@ export default function LeadsPage() {
   const [city, setCity] = useState("");
   const [minScore, setMinScore] = useState("");
   const [editing, setEditing] = useState<LeadRow | "new" | null>(null);
+  const [convo, setConvo] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft>({});
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -236,7 +238,10 @@ export default function LeadsPage() {
               {data.leads.map((lead) => (
                 <TableRow key={lead.id}>
                   <TableCell className="max-w-64">
-                    <p className="truncate font-medium">{lead.company}</p>
+                    <button type="button" className="block max-w-full truncate text-left font-medium hover:underline" onClick={() => setConvo(lead.id)}>
+                      {lead.company}
+                    </button>
+                    {lead.next_followup_at && <span className="block text-xs text-muted-foreground">Follow-up {lead.followup_step} scheduled</span>}
                     {lead.website && (
                       <a
                         href={lead.website.startsWith("http") ? lead.website : `https://${lead.website}`}
@@ -279,6 +284,9 @@ export default function LeadsPage() {
                     <span className="block">{lead.created_by.startsWith("agent") ? "by agent" : "by staff"}</span>
                   </TableCell>
                   <TableCell className="text-right whitespace-nowrap">
+                    <Button variant="ghost" size="icon-sm" aria-label={`Conversation with ${lead.company}`} onClick={() => setConvo(lead.id)}>
+                      <MessagesSquare />
+                    </Button>
                     <Button variant="ghost" size="icon-sm" aria-label={`Edit ${lead.company}`} onClick={() => open(lead)}>
                       <Pencil />
                     </Button>
@@ -294,6 +302,8 @@ export default function LeadsPage() {
           </Table>
         )}
       </div>
+
+      <LeadConversation leadId={convo} onClose={() => setConvo(null)} onChanged={() => void mutate()} />
 
       <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent className="sm:max-w-xl">

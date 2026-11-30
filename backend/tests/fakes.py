@@ -32,7 +32,7 @@ def reply(*blocks: dict[str, Any], stop: str | None = None, input_tokens: int = 
         "content": list(blocks),
         "stop_reason": stop or ("tool_use" if has_tool else "end_turn"),
         "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens,
-                  "server_tool_use": {"web_search_requests": web_searches, "web_fetch_requests": 0} if web_searches else None},  # fmt: skip
+                  "server_tool_use": {"web_search_requests": web_searches, "web_fetch_requests": 0} if web_searches else None},
         "model": model,
     }
 

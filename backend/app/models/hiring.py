@@ -6,10 +6,11 @@ import enum
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Enum, ForeignKey, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin
+from app.db.tenancy import CompanyScoped
 
 
 class HireStatus(str, enum.Enum):
@@ -18,7 +19,7 @@ class HireStatus(str, enum.Enum):
     rejected = "rejected"
 
 
-class HireRequest(TimestampMixin, Base):
+class HireRequest(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "hire_request"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -43,7 +44,7 @@ class InboxKind(str, enum.Enum):
     schedule = "schedule"
 
 
-class InboxItem(TimestampMixin, Base):
+class InboxItem(CompanyScoped, TimestampMixin, Base):
     """Something an agent should look at on its next run. Unread items wake the agent at its heartbeat."""
 
     __tablename__ = "inbox_item"

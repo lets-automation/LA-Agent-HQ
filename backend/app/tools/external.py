@@ -8,11 +8,10 @@ from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 
 from app.config import get_settings
+from app.db import tenancy
 from app.db.session import sessionmaker
-from app.models import Company
 from app.tools.base import Tool, ToolContext, ToolError, register
 
 TIMEOUT_S = 20
@@ -21,7 +20,7 @@ TIMEOUT_S = 20
 async def http_allowlist() -> list[str]:
     """Domains agents may call with http_request (Settings → HTTP allowlist). Empty = none."""
     async with sessionmaker()() as db:
-        company = (await db.execute(select(Company))).scalars().first()
+        company = await tenancy.current_row(db)
     return [d.strip().lower() for d in ((company.settings_json or {}).get("http_allowlist") or []) if d.strip()] if company else []
 
 

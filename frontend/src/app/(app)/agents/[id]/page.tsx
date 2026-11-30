@@ -29,6 +29,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useAgents, useToolCatalog } from "@/hooks/use-agents";
 import { useChats } from "@/hooks/use-chats";
+import { AgentHistory } from "@/components/agents/agent-history";
+import { AgentQuality } from "@/components/agents/agent-quality";
 import { useMe } from "@/hooks/use-me";
 import { api, ApiError } from "@/lib/api";
 import { describeCron } from "@/lib/cron";
@@ -215,6 +217,8 @@ export default function AgentProfilePage() {
           <TabsTrigger value="memory">Memory</TabsTrigger>
           <TabsTrigger value="tasks">Tasks</TabsTrigger>
           <TabsTrigger value="runs">Runs</TabsTrigger>
+          <TabsTrigger value="quality">Quality</TabsTrigger>
+          <TabsTrigger value="history">History</TabsTrigger>
           <TabsTrigger value="chat">Chat</TabsTrigger>
         </TabsList>
 
@@ -353,6 +357,12 @@ export default function AgentProfilePage() {
         </TabsContent>
         <TabsContent value="runs" className="mt-4">
           <RunList runs={runs} />
+        </TabsContent>
+        <TabsContent value="quality" className="mt-4">
+          <AgentQuality agentId={agent.id} canEdit={isAdmin} />
+        </TabsContent>
+        <TabsContent value="history" className="mt-4">
+          <AgentHistory agentId={agent.id} canRestore={isAdmin} onRestored={() => void Promise.all([mutate(), refreshList()])} />
         </TabsContent>
 
         <TabsContent value="chat" className="mt-4 space-y-3">

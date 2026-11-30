@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -17,9 +18,12 @@ from croniter import croniter
 from sqlalchemy import select
 
 from app.config import get_settings
+from app.db import tenancy
 from app.db.session import sessionmaker
-from app.models import Agent, AgentStatus, Company, InboxItem, Run, RunStatus, Task, TaskStatus
-from app.runtime.queue import dispatch, enqueue_run
+from app.models import Agent, AgentStatus, Company, InboxItem, Routine, Run, RunStatus, Task, TaskStatus
+from app.runtime.queue import commit_and_wake, dispatch, enqueue_run
+from app.services import engines, outreach
+from app.services import routines as routine_svc
 from app.services.redis import get_redis
 
 log = logging.getLogger(__name__)
@@ -60,11 +64,36 @@ async def tick(now: datetime | None = None) -> list[int]:
         except Exception:  # noqa: BLE001 — the health dashboard will show it as stale
             log.warning("could not stamp the scheduler tick in Redis")
     async with sessionmaker()() as db:
-        company = (await db.execute(select(Company))).scalars().first()
-        if company is None or company.paused:
-            return []
+        await tenancy.primary_id(db)
+        companies = list((await db.execute(select(Company).order_by(Company.id))).scalars())
+    queued: list[int] = []
+    for company in companies:  # each company's work runs inside that company's scope (db.tenancy)
+        if company.paused:
+            continue
+        with tenancy.use_company(company.id):
+            queued += await _tick_company(company, minute)
+    if queued:
+        log.info("heartbeat %s: queued %d run(s)", minute.strftime("%H:%M"), len(queued))
+    return queued
+
+
+async def _tick_company(company: Company, minute: datetime) -> list[int]:
+    async with sessionmaker()() as db:
         agents = (await db.execute(select(Agent).where(Agent.status == AgentStatus.active).order_by(Agent.id))).scalars().all()
         stale = {r for (r,) in (await db.execute(select(Run.agent_id).where(Run.status == RunStatus.queued).distinct())).all()}
+
+    # Plan-limit guard: refresh the ChatGPT plan's usage every 10 min when it's in play, then decide.
+    guard = engines.guard_settings(company)
+    if minute.minute % 10 == 0 and "codex-cli" in (engines.active_engine(company), *guard["fallback"]):
+        with contextlib.suppress(Exception):
+            await engines.engine_status("codex-cli", refresh=True)
+    route = await engines.route(company)
+    if route["hold"] or route["warn"] or route["fallback"]:
+        with contextlib.suppress(Exception):
+            await engines.plan_alerts(route)
+    if route["hold"]:  # no usable fallback and the plan is nearly out: scheduled work waits, chats still run
+        log.info("heartbeat %s: holding scheduled work (%s at %.0f%%)", minute.strftime("%H:%M"), route["active"], route["used_percent"])
+        agents = []
 
     queued: list[int] = []
     for agent in agents:
@@ -80,11 +109,34 @@ async def tick(now: datetime | None = None) -> list[int]:
                     queued.append(run_id)
             else:
                 log.debug("heartbeat: %s idle, skipped (no model call)", agent.name)
+    if not route["hold"]:  # follow-ups and routines are scheduled work too: they wait while the plan is held
+        with contextlib.suppress(Exception):
+            await outreach.dispatch_due_followups()
+        queued_tasks = await _fire_routines(minute)
+        if queued_tasks:
+            log.info("routines %s: created %d task(s)", minute.strftime("%H:%M"), len(queued_tasks))
     for agent_id in stale:
         await dispatch(agent_id)
-    if queued:
-        log.info("heartbeat %s: queued %d run(s)", minute.strftime("%H:%M"), len(queued))
     return queued
+
+
+async def _fire_routines(minute: datetime) -> list[int]:
+    """Due cron routines -> one tracked task each (skipped while the previous one is still open)."""
+    created: list[int] = []
+    async with sessionmaker()() as db:
+        due = [r for r in (await db.execute(select(Routine).where(Routine.enabled.is_(True), Routine.cron.is_not(None)))).scalars()
+               if is_due(r.cron, minute)]  # fmt: skip
+        for r in due:
+            try:
+                task = await routine_svc.fire(db, r, trigger="schedule", now=minute)
+            except routine_svc.RoutineError as exc:
+                log.warning("routine %s not fired: %s", r.name, exc)
+                continue
+            if task is not None:
+                created.append(task.id)
+        if due:
+            await commit_and_wake(db)
+    return created
 
 
 async def run_forever() -> None:

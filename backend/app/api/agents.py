@@ -14,8 +14,11 @@ from app.api.deps import admin_user, current_user
 from app.config import get_settings
 from app.db.session import get_db
 from app.llm.gateway import month_start
-from app.models import Agent, AgentStatus, InboxItem, LLMUsage, Run, RunStatus, User
+from app.models import Agent, AgentRevision, AgentStatus, InboxItem, LLMUsage, Run, RunStatus, User
 from app.runtime.queue import enqueue_run
+from app.services import mcp as mcp_svc
+from app.services import revisions
+from app.services import skills as skills_svc
 from app.services.agents import (
     AgentRuleError,
     AgentSpec,
@@ -51,6 +54,7 @@ class AgentPatch(BaseModel):
     manager_id: int | None = None
     status: AgentStatus | None = None
     avatar: str | None = Field(default=None, max_length=16)
+    skills: list[int] | None = None
 
 
 async def _spend_by_agent(db: AsyncSession) -> dict[int, float]:
@@ -144,6 +148,7 @@ async def update(agent_id: int, body: AgentPatch, _admin: User = Depends(admin_u
     if agent is None:
         raise HTTPException(404, "Agent not found.")
     changes = body.model_dump(exclude_unset=True)
+    before = revisions.snapshot(agent)
     try:
         if "name" in changes:
             changes["name"] = " ".join(changes["name"].split())
@@ -157,6 +162,11 @@ async def update(agent_id: int, body: AgentPatch, _admin: User = Depends(admin_u
             changes["heartbeat_cron"] = validate_cron(changes["heartbeat_cron"])
         if "duties" in changes:
             changes["duties"] = validate_duties(changes["duties"] or [])
+        if "skills" in changes:
+            try:
+                changes["skills"] = await skills_svc.valid_ids(db, changes["skills"] or [])
+            except skills_svc.SkillError as exc:
+                raise AgentRuleError(str(exc)) from exc
         if "manager_id" in changes:
             if agent.is_chief and changes["manager_id"] is not None:
                 raise AgentRuleError("The Chief reports to the Board.")
@@ -170,6 +180,7 @@ async def update(agent_id: int, body: AgentPatch, _admin: User = Depends(admin_u
     if changes.get("status") == AgentStatus.terminated:  # reports move up to the retired agent's manager
         for report in (await db.execute(select(Agent).where(Agent.manager_id == agent.id))).scalars():
             report.manager_id = agent.manager_id
+    await revisions.record(db, agent, before, changed_by=f"user:{_admin.id}", reason="Edited in the app")
     await db.commit()
     agents = await _load(db)
     return agent_out(agents[agent.id], agents, await _spend_by_agent(db), full=True)
@@ -185,6 +196,10 @@ async def tool_catalog(_user: User = Depends(current_user)) -> list[dict[str, st
         else:
             desc, effect = SERVER_TOOL_INFO[name]
             out.append({"name": name, "description": desc, "side_effect": effect})
+    for server in (await mcp_svc.servers(force=True)).values():  # connected apps: granted as a whole
+        n = len([t for t in server.tools or [] if mcp_svc.policy_for(server, t["name"]) != "off"])
+        out.append({"name": f"{mcp_svc.AGENT_TOOL_PREFIX}{server.slug}", "side_effect": "app",
+                    "description": f"Connected app {server.label}: {n} tool(s); actions marked 'ask' wait for approval."})  # fmt: skip
     return out
 
 
@@ -196,3 +211,30 @@ async def model_catalog(_user: User = Depends(current_user)) -> list[dict[str, s
         {"tier": "worker", "model": s.model_worker, "label": "Worker — most tasks"},
         {"tier": "cheap", "model": s.model_cheap, "label": "Cheap — simple, high-volume"},
     ]
+
+
+@router.get("/agents/{agent_id}/revisions")
+async def list_revisions(agent_id: int, _user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> list[dict[str, Any]]:
+    """Config history, newest first."""
+    if await db.get(Agent, agent_id) is None:
+        raise HTTPException(404, "Agent not found.")
+    rows = (await db.execute(select(AgentRevision).where(AgentRevision.agent_id == agent_id)
+                             .order_by(AgentRevision.version.desc()).limit(200))).scalars()  # fmt: skip
+    return [revisions.revision_out(r) for r in rows]
+
+
+@router.post("/agents/{agent_id}/revisions/{version}/restore")
+async def restore_revision(agent_id: int, version: int, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Put an old version of the agent's setup back (saved as a new version, so it can be undone too)."""
+    agent = await db.get(Agent, agent_id)
+    rev = (await db.execute(select(AgentRevision).where(AgentRevision.agent_id == agent_id, AgentRevision.version == version))).scalars().first()
+    if agent is None or rev is None:
+        raise HTTPException(404, "Version not found.")
+    try:
+        new = await revisions.restore(db, agent, rev, changed_by=f"user:{admin.id}")
+    except AgentRuleError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await db.commit()
+    agents = await _load(db)
+    return {"agent": agent_out(agents[agent.id], agents, await _spend_by_agent(db), full=True),
+            "revision": revisions.revision_out(new) if new else None}  # fmt: skip

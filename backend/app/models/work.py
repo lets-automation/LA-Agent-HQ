@@ -10,6 +10,7 @@ from sqlalchemy import JSON, Enum, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin, utcnow
+from app.db.tenancy import CompanyScoped
 
 
 class GoalKind(str, enum.Enum):
@@ -23,7 +24,7 @@ class GoalStatus(str, enum.Enum):
     dropped = "dropped"
 
 
-class Goal(TimestampMixin, Base):
+class Goal(CompanyScoped, TimestampMixin, Base):
     """A goal (or a project under a goal). Roots sit directly under the company mission."""
 
     __tablename__ = "goal"
@@ -53,7 +54,7 @@ class TaskPriority(str, enum.Enum):
     urgent = "urgent"
 
 
-class Task(TimestampMixin, Base):
+class Task(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "task"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -71,6 +72,11 @@ class Task(TimestampMixin, Base):
     conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversation.id", ondelete="SET NULL"))
     # External work linked to the task, e.g. [{"label": "Claude Code session", "url": "https://claude.ai/code/…"}]
     links: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    routine_id: Mapped[int | None] = mapped_column(ForeignKey("routine.id", ondelete="SET NULL"), index=True)
+    # Missions: the mission this step belongs to, the steps (task ids) it waits for, and a pending hire it waits for.
+    mission_id: Mapped[int | None] = mapped_column(ForeignKey("mission.id", ondelete="SET NULL"), index=True)
+    depends_on: Mapped[list[int]] = mapped_column(JSON, default=list)
+    waiting_hire_id: Mapped[int | None] = mapped_column(ForeignKey("hire_request.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow, onupdate=utcnow)
 
 
@@ -91,7 +97,7 @@ class DeliverableKind(str, enum.Enum):
     dataset = "dataset"
 
 
-class Deliverable(TimestampMixin, Base):
+class Deliverable(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "deliverable"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -112,7 +118,7 @@ class RunStatus(str, enum.Enum):
     skipped = "skipped"
 
 
-class Run(TimestampMixin, Base):
+class Run(CompanyScoped, TimestampMixin, Base):
     """One agent work session: a chat turn, a task, an inbox check, a scheduled duty."""
 
     __tablename__ = "run"
@@ -130,3 +136,21 @@ class Run(TimestampMixin, Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class Mission(CompanyScoped, TimestampMixin, Base):
+    """One request from the Board, split by the Chief into steps (tasks with `mission_id`) that specialists work on
+    in parallel / in order; when all are finished the Chief combines the results into `final_output` and posts it
+    to the chat the mission came from."""
+
+    __tablename__ = "mission"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    brief: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="running")  # running | synthesizing | done | cancelled
+    lead_agent_id: Mapped[int | None] = mapped_column(ForeignKey("agent.id", ondelete="SET NULL"))
+    conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversation.id", ondelete="SET NULL"))
+    created_by: Mapped[str] = mapped_column(String(40), default="human")
+    final_output: Mapped[str] = mapped_column(Text, default="")
+    finished_at: Mapped[datetime | None] = mapped_column(AwareDateTime())

@@ -22,6 +22,9 @@ os.environ.update({
     "APP_ENV": "development",
     "SCHEDULER_ENABLED": "false",
     "EMBEDDINGS": "hash",
+    "LLM_BACKEND": "api",  # always the scripted fake Claude, whatever .env says (never a real CLI / subscription)
+    "TELEGRAM_BOT_TOKEN": "",
+    "WHATSAPP_INBOUND_TOKEN": "",
 })  # fmt: skip
 
 import uvicorn  # noqa: E402

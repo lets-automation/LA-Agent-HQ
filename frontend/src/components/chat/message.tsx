@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AlertCircle, Check, Copy, FileText, ImageIcon, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Feedback } from "./feedback";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ChatMessage } from "@/lib/types";
 import { ChatCards } from "./cards";
@@ -99,6 +100,7 @@ export function MessageBubble({
                 <TooltipContent>Copy</TooltipContent>
               </Tooltip>
             )}
+            {m.content && m.status === "complete" && m.id > 0 && <Feedback messageId={m.id} initial={m.feedback} />}
             {onRegenerate && (
               <Tooltip>
                 <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Regenerate" onClick={onRegenerate} />}>

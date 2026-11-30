@@ -14,16 +14,20 @@ from typing import Any
 from sqlalchemy import select
 
 from app.config import get_settings
+from app.db import tenancy
 from app.db.base import utcnow
 from app.db.session import sessionmaker
 from app.llm import gateway
 from app.llm.gateway import CallMeta, LLMError
-from app.models import Agent, Company, Conversation, Message, Role, Run, RunStatus, UploadedFile, User
+from app.models import Agent, Conversation, Message, Role, Run, RunStatus, UploadedFile, User
 from app.runtime.agent_loop import run_loop
 from app.runtime.context import build_system
 from app.services import files as files_svc
+from app.services import mcp as mcp_svc
 from app.services import memory
-from app.tools.base import ToolContext, tools_for
+from app.services import skills as skills_svc
+from app.services.agents import roster_text
+from app.tools.base import ToolContext, granted, tools_for
 
 log = logging.getLogger(__name__)
 
@@ -87,10 +91,11 @@ async def _make_title(conversation_id: int, agent_id: int, first_message: str) -
 async def run_turn(conversation_id: int, user_message_id: int, assistant_message_id: int, emit: Any) -> None:
     """Generate the assistant reply for `user_message_id` into the placeholder `assistant_message_id`."""
     async with sessionmaker()() as db:
-        conv = await db.get(Conversation, conversation_id)
+        conv = await db.get(Conversation, conversation_id, execution_options={"all_companies": True})
         assert conv is not None
+        tenancy.set_company(conv.company_id)
         agent = await db.get(Agent, conv.agent_id)
-        company = (await db.execute(select(Company))).scalars().first()
+        company = await tenancy.current_row(db)
         messages = await _history(db, conversation_id, user_message_id)
         assistant = await db.get(Message, assistant_message_id)
         assert agent is not None and assistant is not None
@@ -100,6 +105,8 @@ async def run_turn(conversation_id: int, user_message_id: int, assistant_message
         assert user is not None
         user_id = user.id
         who = f"You are chatting with {user.name} ({'admin, the Board' if user.role == Role.admin else 'staff member'})."
+        team = await roster_text(db, agent.id)
+        skill_text = await skills_svc.context_for(db, agent)
         run = Run(agent_id=agent.id, trigger="chat", status=RunStatus.running, conversation_id=conversation_id, started_at=utcnow())
         db.add(run)
         agent.last_run_at = run.started_at
@@ -130,8 +137,8 @@ async def run_turn(conversation_id: int, user_message_id: int, assistant_message
             await flush()
 
     ctx = ToolContext(agent_id=agent.id, run_id=run_id, conversation_id=conversation_id, user_id=user_id, emit=relay, live_chat=True)
-    system = build_system(agent, company, [who, await memory.context_for(agent.id)])
-    result = await run_loop(ctx, model=agent.model, system=system, messages=messages, tools=tools_for(agent.tools, agent.model))
+    system = build_system(agent, company, [who, team, skill_text, await memory.context_for(agent.id)])
+    result = await run_loop(ctx, model=agent.model, system=system, messages=messages, tools=tools_for(granted(agent), agent.model) + await mcp_svc.agent_tool_defs(agent.tools))
 
     async with sessionmaker()() as db:
         m = await db.get(Message, assistant_message_id)

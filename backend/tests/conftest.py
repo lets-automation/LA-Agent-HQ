@@ -13,12 +13,15 @@ os.environ["ALLOWED_ORIGINS"] = "http://testserver,http://localhost:3000"
 os.environ["FILES_DIR"] = tempfile.mkdtemp(prefix="hq-test-files-")
 os.environ["SCHEDULER_ENABLED"] = "false"  # tests call scheduler.tick() explicitly
 os.environ["EMBEDDINGS"] = "hash"  # no model download in tests
+os.environ["LLM_BACKEND"] = "api"  # tests always use the scripted fake client, never a real CLI
+os.environ["LLM_BACKEND"] = "api"  # tests always use the scripted fake client, never a real CLI
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine  # noqa: E402
 
 from app.db import session as db_session  # noqa: E402
+from app.db import tenancy
 from app.db.base import Base  # noqa: E402
 from app.llm import gateway  # noqa: E402
 from app.models import Role, User  # noqa: E402
@@ -70,11 +73,13 @@ class FakeRedis:
 async def engine(tmp_path: Path) -> AsyncIterator[object]:
     # A file DB (not :memory:) so concurrent agent runs get their own connections, like Postgres in production.
     eng = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}", connect_args={"timeout": 30})
+    db_session.set_engine(eng)  # first: it turns on foreign keys for every pooled connection, including this one
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    db_session.set_engine(eng)
     redis_svc.set_redis(FakeRedis())  # type: ignore[arg-type]
     ratelimit.reset_local()
+    tenancy.remember_primary(None)  # fresh DB: the primary company is found/created again
+    tenancy.current_company.set(None)
     yield eng
     await queue.wait_idle()  # background agent runs finish before the DB goes away
     queue._drains.clear()
@@ -87,14 +92,16 @@ def llm() -> FakeAnthropic:
     """Every test gets a scripted fake Claude client (never the real API)."""
     fake = FakeAnthropic()
     gateway.set_client(fake)
+    (Path(os.environ["FILES_DIR"]) / ".engine-limits.json").unlink(missing_ok=True)  # plan-limit snapshots are per test
     return fake
 
 
 @pytest.fixture()
 async def company(db: AsyncSession) -> None:
     """Company row + starter agents from config/company_template.yaml."""
-    await ensure_company(db)
-    await seed_agents(db)
+    c = await ensure_company(db)
+    with tenancy.use_company(c.id):
+        await seed_agents(db)
 
 
 @pytest.fixture()

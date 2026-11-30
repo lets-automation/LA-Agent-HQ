@@ -13,9 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import current_user
 from app.config import get_settings
+from app.db import tenancy
 from app.db.session import get_db
 from app.llm.gateway import month_start
-from app.models import Agent, Company, LLMUsage, User
+from app.models import Agent, LLMUsage, User
 
 router = APIRouter(prefix="/api/budget", tags=["budget"])
 
@@ -38,7 +39,7 @@ async def summary(month: str | None = Query(default=None), _user: User = Depends
                   db: AsyncSession = Depends(get_db)) -> dict[str, Any]:  # fmt: skip
     start, end = _month_bounds(month)
     tz = start.tzinfo
-    company = (await db.execute(select(Company))).scalars().first()
+    company = await tenancy.current_row(db)
     agents = {a.id: a for a in (await db.execute(select(Agent))).scalars()}
     utc_start, utc_end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
     rows = (await db.execute(select(LLMUsage).where(LLMUsage.created_at >= utc_start, LLMUsage.created_at < utc_end))).scalars().all()

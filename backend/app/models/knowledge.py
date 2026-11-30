@@ -10,6 +10,7 @@ from sqlalchemy import JSON, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin, utcnow
+from app.db.tenancy import CompanyScoped
 
 EMBED_DIM = 384
 # pgvector on Postgres (searched with <=> in SQL); a JSON list elsewhere (SQLite dev/tests, cosine in Python).
@@ -22,7 +23,7 @@ class DocStatus(str, enum.Enum):
     failed = "failed"
 
 
-class KnowledgeDoc(TimestampMixin, Base):
+class KnowledgeDoc(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "knowledge_doc"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -54,7 +55,7 @@ class MemoryScope(str, enum.Enum):
     agent = "agent"
 
 
-class Memory(TimestampMixin, Base):
+class Memory(CompanyScoped, TimestampMixin, Base):
     """A short note. Company notes reach every agent; agent notes only their owner."""
 
     __tablename__ = "memory"

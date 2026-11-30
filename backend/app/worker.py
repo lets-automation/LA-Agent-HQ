@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 from arq import cron, func
 from arq.connections import RedisSettings
@@ -41,7 +41,7 @@ async def startup(ctx: dict[str, Any]) -> None:
 class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     # keep_result=0 so the per-agent job id ("drain:<id>") is free again as soon as a drain finishes.
-    functions: list[Any] = [func(drain_agent, keep_result=0, timeout=get_settings().max_run_minutes * 60 * 6)]
-    cron_jobs = [cron(heartbeat_tick, second=0)]  # every minute
+    functions: ClassVar[list[Any]] = [func(drain_agent, keep_result=0, timeout=get_settings().max_run_minutes * 60 * 6)]
+    cron_jobs: ClassVar[list[Any]] = [cron(heartbeat_tick, second=0)]  # every minute
     on_startup = startup
     max_jobs = 4

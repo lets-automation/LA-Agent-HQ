@@ -10,6 +10,7 @@ from sqlalchemy import JSON, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin
+from app.db.tenancy import CompanyScoped
 
 
 class ApprovalStatus(str, enum.Enum):
@@ -19,7 +20,7 @@ class ApprovalStatus(str, enum.Enum):
     failed = "failed"  # approved but performing it failed
 
 
-class Approval(TimestampMixin, Base):
+class Approval(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "approval"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

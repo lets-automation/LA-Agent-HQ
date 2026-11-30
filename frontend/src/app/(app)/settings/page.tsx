@@ -15,7 +15,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { AIEngines } from "@/components/settings/ai-engines";
+import { Companies } from "@/components/settings/companies";
+import { ConnectedApps } from "@/components/settings/connected-apps";
 import { SystemHealth } from "@/components/settings/system-health";
+import { TelegramSettings } from "@/components/settings/telegram-settings";
+import { WhatsAppSettings } from "@/components/settings/whatsapp-settings";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -26,6 +31,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
 import { api, ApiError } from "@/lib/api";
 import type { Company, SystemInfo, UserRow } from "@/lib/types";
+
+const LLM_BACKEND_LABEL: Record<string, string> = {
+  api: "Claude API (API key)",
+  "claude-cli": "Claude plan (Claude Code CLI)",
+  "codex-cli": "ChatGPT plan (Codex CLI)",
+};
 
 function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (
@@ -283,6 +294,36 @@ export default function SettingsPage() {
       )}
 
       {isAdmin && (
+        <Section title="Companies" description="Separate AI offices with isolated data, each on its own API key.">
+          <Companies />
+        </Section>
+      )}
+
+      {isAdmin && (
+        <Section title="AI engine" description="Run the agents on your Claude or ChatGPT subscription, or on an API key.">
+          <AIEngines />
+        </Section>
+      )}
+
+      {isAdmin && (
+        <Section title="Connected apps (MCP)" description="Tools from other apps, with Allowed / Ask first / Off for every action.">
+          <ConnectedApps />
+        </Section>
+      )}
+
+      {isAdmin && (
+        <Section title="WhatsApp & follow-ups" description="Replies from leads come back into the app, and follow-ups are drafted when due.">
+          <WhatsAppSettings />
+        </Section>
+      )}
+
+      {isAdmin && (
+        <Section title="Telegram" description="Your phone as a remote control: approvals, alerts, reports and chat with the Chief.">
+          <TelegramSettings />
+        </Section>
+      )}
+
+      {isAdmin && (
         <Section title="System health" description="Refreshes every 20 seconds.">
           <SystemHealth />
         </Section>
@@ -308,6 +349,10 @@ export default function SettingsPage() {
             <div className="flex justify-between gap-3">
               <dt className="text-muted-foreground">Hires need approval</dt>
               <dd>{system.auto_approve_hires ? "No (auto-approve)" : "Yes"}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">AI engine</dt>
+              <dd>{LLM_BACKEND_LABEL[system.llm_backend] ?? system.llm_backend}</dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-muted-foreground">Agent runs execute in</dt>

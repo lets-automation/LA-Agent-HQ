@@ -147,7 +147,8 @@ async def get_task(task_id: int, _user: User = Depends(current_user), db: AsyncS
         "goal_chain": await task_svc.goal_chain(db, t.goal_id),
         "comment_list": [{
             "id": c.id, "body": c.body, "author_type": c.author_type, "created_at": _iso(c.created_at),
-            "author": (agents[c.author_id].name if c.author_type == "agent" and c.author_id in agents else users.get(c.author_id, "Board")),
+            "author": (agents[c.author_id].name if c.author_type == "agent" and c.author_id in agents
+                       else "Update" if c.author_type == "system" else users.get(c.author_id, "Board")),
             "avatar": agents[c.author_id].avatar if c.author_type == "agent" and c.author_id in agents else None,
         } for c in comments],
         "deliverable_list": [deliverable_row(d, agents) for d in delivs],

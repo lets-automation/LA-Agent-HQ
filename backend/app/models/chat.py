@@ -9,9 +9,10 @@ from sqlalchemy import JSON, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin, utcnow
+from app.db.tenancy import CompanyScoped
 
 
-class Conversation(TimestampMixin, Base):
+class Conversation(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "conversation"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -40,7 +41,7 @@ class Message(TimestampMixin, Base):
     run_id: Mapped[int | None] = mapped_column(Integer)
 
 
-class UploadedFile(TimestampMixin, Base):
+class UploadedFile(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "uploaded_file"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

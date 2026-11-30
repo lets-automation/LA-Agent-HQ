@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import secrets
 from functools import lru_cache
 from pathlib import Path
@@ -26,6 +27,9 @@ class Settings(BaseSettings):
     max_users: int = 4
     session_days: int = 14
 
+    # Which engine runs model calls: api (ANTHROPIC_API_KEY) | claude-cli (Claude Code CLI signed in to your
+    # Claude plan) | codex-cli (OpenAI Codex CLI signed in to your ChatGPT plan). See docs/subscription-login.md.
+    llm_backend: str = "api"
     anthropic_api_key: str = ""
     model_chief: str = "claude-opus-5-5"
     model_worker: str = "claude-sonnet-5-5"
@@ -51,6 +55,22 @@ class Settings(BaseSettings):
     # Your existing WhatsApp agent/API: approved messages are POSTed as {"to", "message", "lead_id"} with a Bearer token.
     whatsapp_webhook_url: str = ""
     whatsapp_webhook_token: str = ""
+    # Incoming WhatsApp (replies from leads). Generic JSON webhook: POST /api/integrations/whatsapp/inbound with
+    # `Authorization: Bearer WHATSAPP_INBOUND_TOKEN`. Meta Cloud API webhook: /api/integrations/whatsapp/meta,
+    # verified with WHATSAPP_VERIFY_TOKEN and signed with WHATSAPP_APP_SECRET.
+    whatsapp_inbound_token: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_app_secret: str = ""
+    # Send through Meta's WhatsApp Cloud API directly (instead of WHATSAPP_WEBHOOK_URL).
+    whatsapp_cloud_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_graph_version: str = "v23.0"
+    # Approved template for messages outside WhatsApp's 24-hour window (one {{1}} body variable = the message).
+    whatsapp_template_name: str = ""
+    whatsapp_template_lang: str = "en"
+
+    # Telegram bot for the Board (alerts, approvals with buttons, chat with the Chief). Create one with @BotFather.
+    telegram_bot_token: str = ""
     # SMTP for approved emails.
     smtp_host: str = ""
     smtp_port: int = 587
@@ -86,6 +106,19 @@ class Settings(BaseSettings):
     llm_effort: str = "medium"
     llm_max_tokens: int = 32000
 
+    # Subscription CLIs (LLM_BACKEND=claude-cli / codex-cli).
+    claude_cli_path: str = "claude"
+    codex_cli_path: str = "codex"
+    # Codex: models per tier (agents store Claude ids; opus/fable -> chief, sonnet -> worker, haiku -> cheap).
+    # Empty = the Codex CLI's default model for your ChatGPT plan.
+    codex_model_chief: str = ""
+    codex_model_worker: str = ""
+    codex_model_cheap: str = ""
+    # Model for the helper call that runs web_search / web_fetch on the Claude plan engine.
+    web_helper_model: str = "haiku"
+    # Parallel CLI calls per process (subscriptions have usage limits; keep this small).
+    cli_max_concurrent: int = 2
+
     @property
     def is_production(self) -> bool:
         return self.app_env.lower() == "production"
@@ -112,6 +145,20 @@ class Settings(BaseSettings):
         if not self.session_secret:
             log.warning("SESSION_SECRET not set; using a random value for this process.")
             self.session_secret = secrets.token_urlsafe(48)
+
+
+def env_value(name: str) -> str:
+    """A variable from the process environment, else from `.env` (Docker exports .env; local dev doesn't)."""
+    if name in os.environ:
+        return os.environ[name]
+    from dotenv import dotenv_values
+
+    for path in ("../.env", ".env"):
+        if Path(path).exists():
+            value = dotenv_values(path).get(name)
+            if value:
+                return value
+    return ""
 
 
 @lru_cache

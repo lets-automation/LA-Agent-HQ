@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.db import tenancy
 from app.models import DEFAULT_MISSION, Agent, Company
 
 log = logging.getLogger(__name__)
@@ -27,19 +28,20 @@ def load_template() -> list[dict[str, Any]]:
 
 
 async def ensure_company(db: AsyncSession) -> Company:
-    """The single Company row (created on first start)."""
-    company = (await db.execute(select(Company))).scalars().first()
+    """The primary Company row (the founder's own; created on first start)."""
+    company = (await db.execute(select(Company).order_by(Company.id))).scalars().first()
     if company is None:
         s = get_settings()
         company = Company(name=s.company_name, mission=DEFAULT_MISSION, monthly_budget_usd=s.monthly_budget_usd, settings_json={})
         db.add(company)
         await db.commit()
         log.info("Created company %r", s.company_name)
+    tenancy.remember_primary(company.id)
     return company
 
 
 async def seed_agents(db: AsyncSession, template: list[dict[str, Any]] | None = None) -> int:
-    """Create the starter agents if there are none yet. Returns how many were created."""
+    """Create the starter agents in the current company if it has none yet. Returns how many were created."""
     if (await db.execute(select(Agent.id))).first() is not None:
         return 0
     specs = template if template is not None else load_template()

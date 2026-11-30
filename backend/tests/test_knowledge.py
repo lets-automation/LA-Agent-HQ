@@ -15,7 +15,7 @@ from app.models import Agent, Deliverable, KnowledgeChunk, KnowledgeDoc, Memory,
 from app.rag import store
 from app.runtime import queue
 from tests.conftest import login
-from tests.fakes import FakeAnthropic, is_tool_result_turn, last_user_text, reply, text, tool
+from tests.fakes import FakeAnthropic, is_tool_result_turn, reply, text, tool
 from tests.pdf import make_pdf
 from tests.test_chat import ORIGIN
 

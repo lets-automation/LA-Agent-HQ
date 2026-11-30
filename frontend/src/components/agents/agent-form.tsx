@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 export const selectClass =
   "h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:bg-input/30";
 
-const EFFECT_LABEL = { read: "read", write: "internal", external: "needs approval" } as const;
+const EFFECT_LABEL = { read: "read", write: "internal", external: "needs approval", app: "connected app" } as const;
 
 export const EMPTY_SPEC: AgentSpec = {
   name: "",

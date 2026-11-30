@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import time
@@ -60,6 +61,18 @@ def _age_s(iso: str | None) -> float | None:
     return (datetime.now(timezone.utc) - then.astimezone(timezone.utc)).total_seconds()
 
 
+def _read_files_dir(files_dir: str) -> tuple[Path, Any, str | None]:
+    """(resolved FILES_DIR, its disk usage, the backup status file's text or None)."""
+    root = Path(files_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    status_file = root / ".backup-status.json"
+    try:
+        raw = status_file.read_text(encoding="utf-8") if status_file.exists() else None
+    except OSError:
+        raw = "{"  # unreadable -> reported as such below
+    return root, shutil.disk_usage(root), raw
+
+
 @router.get("/api/health/details")
 async def details(_admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """Everything an admin needs to see the system is healthy (no secrets)."""
@@ -80,17 +93,15 @@ async def details(_admin: User = Depends(admin_user), db: AsyncSession = Depends
     tick_age = _age_s(stamp)
     scheduler_ok = tick_age is not None and tick_age < WORKER_STALE_S
 
-    root = Path(s.files_dir).resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    disk = shutil.disk_usage(root)
+    _root, disk, backup_raw = await asyncio.to_thread(_read_files_dir, s.files_dir)  # filesystem work off the event loop
     free_gb = round(disk.free / 1e9, 1)
 
     backup: dict[str, Any] = {"ok": False, "last_at": None, "file": None, "note": "No backup recorded yet."}
-    status_file = root / ".backup-status.json"
-    if status_file.exists():
+    if backup_raw is not None:
         try:
-            info = json.loads(status_file.read_text(encoding="utf-8"))
-            age_h = (_age_s(info.get("finished_at")) or 1e9) / 3600
+            info = json.loads(backup_raw)
+            age_s = _age_s(info.get("finished_at"))
+            age_h = (1e9 if age_s is None else age_s) / 3600  # 0 s old is fresh, not missing
             backup = {"ok": info.get("ok", False) and age_h < BACKUP_STALE_H, "last_at": info.get("finished_at"),
                       "file": info.get("file"), "note": info.get("error") or ("" if age_h < BACKUP_STALE_H else "Last backup is old.")}  # fmt: skip
         except (ValueError, OSError):
@@ -118,7 +129,7 @@ async def details(_admin: User = Depends(admin_user), db: AsyncSession = Depends
         "uptime_s": int(time.monotonic() - STARTED),
         "checks": checks,
         "runs": {"queued": int(run_counts.get(RunStatus.queued, 0)), "running": int(run_counts.get(RunStatus.running, 0)),
-                 "succeeded_24h": int(ok_24h), "failed_24h": int(failed_24h)},  # fmt: skip
+                 "succeeded_24h": int(ok_24h), "failed_24h": int(failed_24h)},
         "approvals_pending": int(pending),
         "knowledge_failed": int(docs_failed),
     }
