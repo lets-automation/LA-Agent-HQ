@@ -240,7 +240,9 @@ windows to stop.
 
 ## More help
 
-- [README.md](../README.md): what the app does, all commands, project layout.
+- [README.md](../README.md): what the app is and how it works.
+- Developer commands (running without Docker, tests): the "Run" section of [CLAUDE.md](../CLAUDE.md) and
+  [agents/testing.md](agents/testing.md).
 - [subscription-login.md](subscription-login.md): the three AI engines in detail.
 - [DEPLOY.md](DEPLOY.md): put it on a server (VPS) with HTTPS and nightly backups.
 - [companies.md](companies.md): client companies. Each client company always uses its **own** API key.

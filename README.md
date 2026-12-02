@@ -1,154 +1,140 @@
 # LA Agent HQ
 
-A private AI office for **Lets Automation** (Surat). You chat with the **Chief** agent, ChatGPT-style. The Chief
-hires other agents, gives them tasks, checks their work and reports back, and the agents keep working on a
-schedule, 24/7. Anything that leaves the company (WhatsApp, email, posts, code pushes, spending money) waits for
-your approval first.
+**An AI team that works for Lets Automation around the clock, and asks you before anything leaves the company.**
 
-**New here, or no Claude subscription?** Follow [docs/run-without-claude-subscription.md](docs/run-without-claude-subscription.md):
-every step and command from installing Docker to your first chat.
+LA Agent HQ is a private AI office for **Lets Automation** (Surat). You talk to one agent, the **Chief**, the way
+you would in ChatGPT. The Chief runs a team of specialist agents: it plans the work, hands out tasks, hires new
+agents when a skill is missing, checks the results and reports back to you. The team keeps working on its own
+schedule, morning to night. You stay the Board: every hire and every outside action waits for your yes.
 
-## What it does
+![Today page: what needs you, the ask box and a hire proposal waiting for approval](docs/images/today.png)
 
-- **Today (home page):** what needs you, who is working now, what runs later today, what was delivered, and your team at a glance.
-- **Chat** with the Chief or any agent. Upload PDF, Word, Excel, CSV, text or images (up to 20 MB).
-- **Hiring:** the Chief proposes new agents; you approve, edit or reject (up to 15 agents, 3 levels).
-- **Tasks and delegation:** a tasks board, deliverables (documents, slides, reports) and reviews.
-- **Approvals:** every outside action waits here. Read-only work (search, reading pages) runs freely.
-- **Schedules:** heartbeats, duties, routines and watchers. A heartbeat makes no AI call when there is nothing to do.
-- **Knowledge and memory:** company documents with search in any language, notes, and lessons agents learn.
-- **Leads and outreach:** public business info only. WhatsApp and email drafts go through Approvals.
-- **Chat channels:** talk to the Chief from WhatsApp, Telegram, Slack or Discord.
-- **Connected apps:** Gmail, Calendar, Drive, Docs and Sheets ("Sign in with Google"), plus skills and quality checks.
-- **Budget:** cost per agent, per person and per model, with a hard monthly limit.
-- **Companies and missions:** run client companies (each on its own API key) and multi-step missions.
-- **Kill switch:** pause one agent or the whole company.
+## How it works
 
-## AI engine: pick one
+```mermaid
+flowchart TD
+    You(["You, the Board"]) -->|"ask in chat, WhatsApp, Telegram, Slack or Discord"| Chief["Chief agent<br/>plans the work"]
+    Chief -->|"splits into tasks"| Team["Specialist agents"]
+    Chief -->|"nobody fits"| Hire["Hire proposal"]
+    Hire -->|"you approve"| Team
+    Team -->|"read-only work runs freely"| Tools["Web research, knowledge base,<br/>leads, documents"]
+    Team -->|"anything going outside"| Approvals{"Approvals"}
+    Approvals -->|"you approve"| World["WhatsApp, email, LinkedIn,<br/>code, spending"]
+    Team -->|"results"| Results["Deliverables"]
+    Results -->|"checked and summed up"| Chief
+    Chief -->|"report, questions, next steps"| You
+```
 
-| Engine | You need | Cost |
+1. **You ask.** Type a request in the app, or message the Chief from WhatsApp, Telegram, Slack or Discord.
+   Example: "Find 10 textile companies in Surat that could use WhatsApp automation."
+2. **The Chief plans.** Small questions it answers itself. Bigger jobs become tasks for the right specialist.
+   A job that needs several people becomes a **mission**: steps run in parallel where they can, and each step gets
+   the results it depends on.
+3. **The team grows when needed.** If no agent has the right skill, the Chief proposes a new hire (name, role,
+   model, tools, schedule, budget). You approve, edit or reject it. Nobody joins without you.
+4. **Agents do the work.** They search the web, read your company knowledge, save leads, draft messages and write
+   documents, slides and reports. Reading and research run freely.
+5. **Outside actions stop at Approvals.** Sending a WhatsApp or email, posting on LinkedIn, pushing code or
+   spending money waits for your click. You can edit the text before you approve.
+6. **Results come back.** Deliverables land on the task, the Chief reviews them, and you see them on **Today**.
+   Your feedback becomes lessons the agents remember next time.
+
+## Your starter team
+
+| Agent | What it does | When it works on its own |
 |---|---|---|
-| **Claude API key** | an Anthropic API key with credits (console.anthropic.com) | pay per use, shown on the Budget page |
-| **Claude plan** | a Claude Pro/Max subscription | included in the plan, within its usage limits |
-| **ChatGPT plan** | a ChatGPT plan that includes Codex | included in the plan, within its usage limits (no web search) |
+| **Chief** | Runs the team for you: plans, delegates, hires, reviews, reports | Checks in every 2 hours (9:00–21:00), Board brief at 21:00 |
+| **Research Analyst** | Competitor, market and technology reports with sources | When asked |
+| **Lead Hunter** | Finds and scores Gujarat businesses that fit, saves them as leads | Morning lead hunt at 7:00 |
+| **Sales Writer** | Follow-ups in English, Gujarati or Hindi, and proposals | Daily follow-ups at 9:30 |
+| **Content Marketer** | LinkedIn and Instagram posts, carousel scripts | Mon, Wed, Fri at 10:00 |
+| **Tech Lead** | Specs, architecture notes and estimates; sends coding work to Claude Code | When asked |
+| **Ops Reporter** | Sums up the day's work, results and costs | Daily summary at 20:30 |
 
-`LLM_BACKEND` in `.env` sets the default. The choice in **Settings → AI engine** wins.
-Details: [docs/subscription-login.md](docs/subscription-login.md).
+The Chief can hire more, up to 15 agents in 3 levels.
 
-## Quick start (Docker)
+![Agents page: each agent's live state, what it is doing now and its budget](docs/images/agents.png)
 
-You need Docker Desktop and Git. Commands are for PowerShell.
+## Always working, never wasteful
 
-```powershell
-git clone https://github.com/lets-automation/LA-Agent-HQ.git la-agent-hq
-cd la-agent-hq
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-notepad .env    # set SESSION_SECRET, POSTGRES_PASSWORD (+ the same in DATABASE_URL), LLM_BACKEND, ANTHROPIC_API_KEY
-docker compose up -d --build
-docker compose exec api python /app/scripts/create_user.py add --name "Founder" --email you@example.com --role admin
+- **Heartbeats:** each agent wakes on its schedule. It only uses AI when something is waiting (a message, a task or
+  a due duty); otherwise it goes back to sleep at no cost.
+- **Duties and routines:** fixed jobs at fixed times, such as the morning lead hunt or the evening report.
+- **Watchers:** keep an eye on a public web page or RSS feed and alert you, or hand a task to an agent, when it
+  changes. Checking costs nothing; only the follow-up work uses AI.
+- **Self-healing:** a failed run retries by itself, and work cut off by a restart is retried or clearly marked so
+  you can run it again.
+- **Today page:** one screen with what needs you, who is working, what runs later today and what was delivered.
+
+## You stay in control
+
+- **Board approval** for every new hire and every outside action. Read-only tools never need approval.
+- **Budgets:** every AI call is priced and logged per agent, per person and per model. A company limit and a limit
+  per agent stop the work when the money for the month is used up.
+- **Kill switch:** pause one agent or the whole company at once.
+- **Limits:** at most 15 agents, 3 levels, 25 tool steps and 10 minutes per run, and a cap on runs per hour.
+- **Privacy:** chats are private to each person. Lead research uses public business information only: no personal
+  data, no logins or captchas bypassed, robots.txt respected.
+- **Keys stay secret:** passwords and API keys live only in the server's settings file, never in the code. Client
+  companies always run on their own API key.
+- **Internal only:** the founder and up to 3 staff. There is no public sign-up.
+
+## What's inside
+
+- **Chat** with the Chief or any agent; attach PDF, Word, Excel, CSV, text or images.
+- **Tasks board** with deliverables (documents, slides, reports), reviews and exports with the company letterhead.
+- **Knowledge and memory:** company documents with search in any language, notes, and lessons learned.
+- **Leads and outreach:** a lead pipeline from "new" to "won", with WhatsApp and email drafts that wait for approval.
+- **Chat channels:** WhatsApp (two-way, with follow-ups), Telegram (voice notes too), Slack and Discord.
+- **Connected apps:** Gmail, Calendar, Drive, Docs and Sheets through "Sign in with Google", plus other apps (MCP).
+- **Skills and quality checks:** reusable skills for agents and automatic checks of their work.
+- **Companies:** run separate client companies from templates, each with its own team, data and API key.
+- **Activity, alerts and budget pages** to see every run, every problem and everything spent.
+
+## Choose the AI engine
+
+| Engine | Runs on | Cost |
+|---|---|---|
+| **Claude API key** | An Anthropic API key | Pay per use, shown on the Budget page |
+| **Claude plan** | Your Claude Pro or Max subscription | Included in the plan, within its usage limits |
+| **ChatGPT plan** | Your ChatGPT subscription (Codex) | Included in the plan, within its usage limits |
+
+Switch any time in **Settings → AI engine**. Chats, tasks and schedules all move to the new engine at once.
+
+## Under the hood
+
+```mermaid
+flowchart LR
+    Web["Web app<br/>Next.js"] --> API["API<br/>FastAPI"]
+    Channels["WhatsApp, Telegram,<br/>Slack, Discord"] --> API
+    API --> DB[("Postgres<br/>+ pgvector")]
+    API --> Queue[("Redis")]
+    Queue --> Worker["Worker<br/>agent runs + scheduler"]
+    Worker --> DB
+    API --> Gateway["AI gateway<br/>budget check + cost log"]
+    Worker --> Gateway
+    Gateway --> Engines["Claude API, Claude plan<br/>or ChatGPT plan"]
 ```
 
-Open **http://localhost:3000** and log in. The API runs on http://localhost:8100 (health: `/api/health`;
-API docs at `/api/docs` in development only).
-
-## Everyday commands
-
-| Task | Command |
-|---|---|
-| Start | `docker compose up -d` |
-| Stop (keeps data) | `docker compose stop` |
-| Status | `docker compose ps` |
-| Logs | `docker compose logs -f --tail 100 api worker` |
-| After editing `.env` | `docker compose up -d --force-recreate api worker` |
-| Get the newest code and apply it | `git pull` then `docker compose up -d --build` |
-| Add a staff login (max 4 users) | `docker compose exec api python /app/scripts/create_user.py add --name "Name" --email name@example.com --role staff` |
-| Reset a password | `docker compose exec api python /app/scripts/create_user.py reset --email name@example.com` |
-| Turn off a login | `docker compose exec api python /app/scripts/create_user.py deactivate --email name@example.com` |
-| Load the `knowledge/` folder | `docker compose exec api python /app/scripts/ingest_knowledge.py` |
-
-Never run `docker compose down -v`: it deletes the database and all files.
-
-## Run without Docker (development)
-
-Needs Python 3.11+ and Node.js 24. Postgres and Redis can still come from Docker.
-
-```powershell
-docker compose up -d postgres redis
-cd backend
-python -m venv .venv
-.venv\Scripts\pip install -r requirements-dev.txt -c requirements.lock
-.venv\Scripts\alembic upgrade head
-.venv\Scripts\uvicorn app.main:app --port 8100 --reload
-```
-
-The backend reads `../.env`. With `RUN_MODE=inline` (the default in `.env.example`) agents run inside the API.
-With `RUN_MODE=worker`, also run `.venv\Scripts\arq app.worker.WorkerSettings` from `backend/` in another window.
-Then, in a new window:
-
-```powershell
-cd frontend
-npm install
-npm run dev     # http://localhost:3000, forwards /api to port 8100
-```
-
-Stop the Docker `api` and `web` services first (`docker compose stop api web worker`): they use the same ports.
-
-## Tests
-
-| Part | Command (from the folder shown) |
-|---|---|
-| Backend lint (`backend/`) | `.venv\Scripts\ruff check app tests` |
-| Backend tests (`backend/`) | `.venv\Scripts\python -m pytest -q` (SQLite, fake Redis, fake Claude: no network) |
-| Database migrations (`backend/`) | `.venv\Scripts\alembic check` after a model change |
-| Frontend lint and types (`frontend/`) | `npm run lint` and `npx tsc --noEmit` |
-| Browser tests (`frontend/`) | `npm run e2e` (Playwright on ports 8101/3001 with a fake Claude; fails on any browser console error) |
-
-## Put it on a server
-
-[docs/DEPLOY.md](docs/DEPLOY.md): a fresh Ubuntu VPS with HTTPS (Caddy), nightly backups, and update, rollback and
-restore scripts.
-
-## Project layout
-
-```
-backend/            FastAPI app, Python 3.11+
-  app/api/          HTTP endpoints (one file per area)
-  app/llm/          the one gateway to Claude: logs cost, enforces budgets
-  app/runtime/      agent loop, runs, heartbeats, scheduler, recovery
-  app/services/     business rules (agents, approvals, leads, engines, channels, ...)
-  app/tools/        what agents can do (tasks, leads, outreach, files, ...)
-  app/models/       database tables (SQLAlchemy); migrations in alembic/
-  app/rag/          knowledge search (embeddings)
-  tests/            pytest suite and the fake Claude used by tests
-frontend/           Next.js 16 web app (src/app pages, src/components, src/hooks, src/lib)
-config/             pricing.yaml (model prices), company_template.yaml (starter agents)
-scripts/            create_user, ingest_knowledge, backup, restore, update, rollback
-knowledge/          documents to load into the knowledge base
-docs/               all guides (see below)
-```
-
-## Rules that never change
-
-- Passwords and keys live only in `.env` (git-ignored). Never commit it; `.env.example` is the template.
-- Client companies only ever use their **own** API key. Subscriptions and our key are for Lets Automation only.
-- New hires and every outside action need the Board's approval. Read-only tools run freely.
-- Every AI call goes through one gateway that logs the cost and stops at the company or agent budget.
-- Lead research uses public business information only: no personal data, no login or captcha bypass.
-- Internal users only (admin + 3 staff). There is no public sign-up.
+- **Backend:** Python, FastAPI, SQLAlchemy, Alembic migrations, arq worker.
+- **Frontend:** Next.js 16 and React, light and dark themes, works on phones.
+- **Data:** PostgreSQL with pgvector for knowledge search (a local multilingual model, no data sent out), Redis
+  for the job queue and live updates.
+- **AI:** one gateway for every model call: checks budgets, logs tokens and cost, and gives plain-language errors.
+- **Runs anywhere Docker runs:** a laptop for testing, a VPS in production with HTTPS and nightly backups.
 
 ## Documentation
 
-| File | What's in it |
+| Guide | What's in it |
 |---|---|
-| [docs/run-without-claude-subscription.md](docs/run-without-claude-subscription.md) | Start-to-end setup with an API key, a ChatGPT plan or the demo |
-| [docs/subscription-login.md](docs/subscription-login.md) | The three AI engines, plan usage, sign-in |
-| [docs/DEPLOY.md](docs/DEPLOY.md) | Server setup, HTTPS, backups, update and rollback |
-| [docs/companies.md](docs/companies.md) | Client companies and templates |
-| [docs/missions.md](docs/missions.md) | Multi-step missions |
-| [docs/whatsapp-and-telegram.md](docs/whatsapp-and-telegram.md) | WhatsApp, Telegram and other chat channels |
-| [docs/apps-skills-quality.md](docs/apps-skills-quality.md) | Connected apps, Google sign-in, skills, quality checks |
-| [docs/claude-code-bridge.md](docs/claude-code-bridge.md) | Sending coding work to Claude Code |
-| [docs/BUILD_PROMPT.md](docs/BUILD_PROMPT.md) | The original product spec |
-| [docs/LAUNCH_AUDIT.md](docs/LAUNCH_AUDIT.md), [docs/SKILL.md](docs/SKILL.md) | Pre-launch audit report and the audit checklist |
-| [docs/agents/](docs/agents/) | Notes for coding agents: architecture map, history, testing, learnings |
-| [CLAUDE.md](CLAUDE.md), [AGENTS.md](AGENTS.md) | Rules for AI coding assistants (they must stay in this folder) |
+| [Set up and run](docs/run-without-claude-subscription.md) | Every step and command, from installing Docker to the first chat |
+| [AI engines and sign-in](docs/subscription-login.md) | Claude plan, ChatGPT plan, API key, usage limits |
+| [Server deployment](docs/DEPLOY.md) | VPS, HTTPS, backups, updates and rollback |
+| [Missions](docs/missions.md) | One request, the whole team, one answer |
+| [Client companies](docs/companies.md) | Separate companies from templates, each on its own key |
+| [WhatsApp and Telegram](docs/whatsapp-and-telegram.md) | Two-way WhatsApp, follow-ups, Telegram and other channels |
+| [Apps, skills and quality](docs/apps-skills-quality.md) | Connected apps, Google sign-in, skills, quality checks |
+| [Claude Code bridge](docs/claude-code-bridge.md) | Sending coding work to Claude Code |
+| [Product spec](docs/BUILD_PROMPT.md) | The original specification |
+| [Launch audit](docs/LAUNCH_AUDIT.md) | The pre-launch review and its fixes |
+| [For developers](docs/agents/architecture.md) | Architecture map, testing and project rules (start with [CLAUDE.md](CLAUDE.md)) |
