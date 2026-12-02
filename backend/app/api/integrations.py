@@ -26,6 +26,29 @@ from app.db.session import sessionmaker
 from app.services import outreach
 
 
+async def _board_message(phone: str, text: str) -> bool:
+    """A message from a linked Board number → the Board chat channel (True = handled)."""
+    from app.services import channels
+    from app.services.leads import normalize_phone
+
+    key = normalize_phone(phone)
+    link = await channels.find_link("whatsapp", key) if key else None
+    if link is None:
+        return False
+    # Answer the webhook now and chat in the background: a turn can take minutes, and a slow or failed webhook
+    # makes WhatsApp deliver the message again (duplicate answers, duplicate AI cost).
+    from app.runtime import queue
+
+    async def reply() -> None:
+        try:
+            await channels.handle_whatsapp_from_board(link, text)
+        except Exception:  # noqa: BLE001 — logged; the Board can resend
+            log.exception("WhatsApp Board message failed")
+
+    queue.spawn(reply())
+    return True
+
+
 async def _use_primary() -> None:
     """WhatsApp is configured in .env for the founder's own (primary) company."""
     async with sessionmaker()() as db:
@@ -57,6 +80,8 @@ async def whatsapp_inbound(body: InboundIn, authorization: str | None = Header(d
     if not _bearer_ok(authorization, token):
         raise HTTPException(401, "Wrong or missing token.")
     await _use_primary()
+    if await _board_message(body.from_, body.message or body.text):
+        return {"ok": True, "board": True}
     try:
         res = await outreach.record_inbound(body.from_, body.message or body.text, name=body.name,
                                             external_id=f"wa:{body.id}" if body.id else None)  # fmt: skip
@@ -113,6 +138,9 @@ async def meta_webhook(request: Request, x_hub_signature_256: str | None = Heade
                 if not text or not sender:
                     continue
                 try:
+                    if await _board_message("+" + sender, text):
+                        handled += 1
+                        continue
                     await outreach.record_inbound("+" + sender, text, name=names.get(sender), external_id=f"wa:{msg.get('id')}")
                     handled += 1
                 except ValueError:

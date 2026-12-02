@@ -64,7 +64,7 @@ Set at least these values (leave everything else at its default for now):
 | `MONTHLY_BUDGET_USD` | your AI spend cap, e.g. `90` (also editable later in the Budget page) |
 
 Integrations are all optional and can be added later: WhatsApp webhook, SMTP, LinkedIn webhook, and the Claude
-Code bridge (see [docs/claude-code-bridge.md](docs/claude-code-bridge.md)). `.env` is never committed. Keep a
+Code bridge (see [docs/claude-code-bridge.md](claude-code-bridge.md)). `.env` is never committed. Keep a
 copy in your password manager.
 
 ## 5. Start everything (6–8 min, mostly the first build)

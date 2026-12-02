@@ -72,7 +72,7 @@ async def test_mission_runs_parallel_waits_hires_and_posts_one_final_answer(comp
     content_brief = last_user_text(llm.calls_for("Content Marketer")[0])
     assert "Competitors: WATI (Rs 2,500/mo)" in content_brief and 'mission "WhatsApp bot launch"' in content_brief
     data = (await client.get(f"/api/missions/{mission.id}")).json()
-    assert [s["state"] for s in data["steps"]] == ["review", "review", "review", "waiting_hire"] and data["status"] == "running"
+    assert [s["state"] for s in data["steps"]] == ["done", "done", "done", "waiting_hire"] and data["status"] == "running"
     assert len(llm.calls_for("Chief")) == 3  # nobody woke the Chief per step: it only combines at the end
 
     hire = (await db.execute(select(HireRequest))).scalars().one()
@@ -124,7 +124,7 @@ async def test_bad_plans_are_refused_and_rejected_hires_still_finish(company: No
     await db.refresh(m)
     assert m.status == "done" and "declined" in m.final_output  # the blocked chain didn't stall the mission
     states = [t.status for t in (await db.execute(select(Task).order_by(Task.id))).scalars()]
-    assert states == [TaskStatus.review, TaskStatus.blocked, TaskStatus.backlog]
+    assert states == [TaskStatus.done, TaskStatus.blocked, TaskStatus.backlog]
 
 
 async def test_team_message_and_cancel(company: None, db: AsyncSession, client: httpx.AsyncClient, admin: User, llm: FakeAnthropic) -> None:
@@ -143,6 +143,32 @@ async def test_team_message_and_cancel(company: None, db: AsyncSession, client: 
     m = (await db.execute(select(Mission))).scalars().one()
     await login(client, admin.email)
     r = (await client.post(f"/api/missions/{m.id}/cancel", headers=ORIGIN)).json()
-    assert r["status"] == "cancelled" and {s["state"] for s in r["steps"]} <= {"blocked", "review", "in_progress"}
+    assert r["status"] == "cancelled" and {s["state"] for s in r["steps"]} <= {"blocked", "reviewing", "done", "in_progress"}
     assert (await client.post(f"/api/missions/{m.id}/cancel", headers=ORIGIN)).status_code == 409
     assert len((await client.get("/api/missions")).json()) == 1
+
+
+async def test_review_gate_sends_weak_work_back_before_dependents_start(company: None, db: AsyncSession, llm: FakeAnthropic) -> None:
+    chief = (await db.execute(select(Agent).where(Agent.name == "Chief"))).scalars().one()
+    llm.script_for("Research Analyst", reply(text("Some companies.")), reply(text("WATI Rs 2,500/mo; Interakt Rs 2,700/mo; AiSensy Rs 1,999/mo.")))
+    llm.script_for("Content Marketer", reply(text("Post comparing WATI, Interakt and AiSensy prices.")))
+    llm.respond_as("Chief", _final("Final: prices compared, post ready."))
+    # Reviewer verdicts (shared script): round 1 → send back; round 2 → accept; Content Marketer's step → accept.
+    llm.script(reply(text('{"ok": false, "feedback": "Name the 3 competitors and give their monthly prices."}')),
+               reply(text('{"ok": true, "feedback": "Specific and complete."}')),
+               reply(text('{"ok": true, "feedback": "Good."}')))  # fmt: skip
+    out, is_error, _ = await execute_tool(ToolContext(agent_id=chief.id), "mission_start", {"title": "Pricing post", "brief": "Compare prices, then post.", "steps": [
+        {"title": "Competitor prices", "description": "3 competitors with monthly prices.", "agent": "Research Analyst"},
+        {"title": "Post", "description": "LinkedIn post using the prices.", "agent": "Content Marketer", "depends_on": [1]}]})  # fmt: skip
+    assert not is_error, out
+    await queue.wait_idle()
+
+    analyst_calls = llm.calls_for("Research Analyst")
+    assert len(analyst_calls) == 2 and "Name the 3 competitors" in last_user_text(analyst_calls[1])  # the fix request is in the brief
+    marketer_brief = last_user_text(llm.calls_for("Content Marketer")[0])
+    assert "WATI Rs 2,500/mo" in marketer_brief and "Some companies." not in marketer_brief  # built on the fixed result only
+    m = (await db.execute(select(Mission))).scalars().one()
+    await db.refresh(m)
+    assert m.status == "done" and m.final_output == "Final: prices compared, post ready."
+    first = (await db.execute(select(Task).order_by(Task.id))).scalars().first()
+    assert m.reviews[str(first.id)]["attempts"] == 1

@@ -5,11 +5,28 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin, utcnow
 from app.db.tenancy import CompanyScoped
+
+
+class ChatProject(CompanyScoped, TimestampMixin, Base):
+    """A folder of chats with its own name, emoji and instructions (every chat in it follows the instructions).
+    Private to the person who made it, like chats."""
+
+    __tablename__ = "chat_project"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    emoji: Mapped[str] = mapped_column(String(16), default="📁")
+    color: Mapped[str] = mapped_column(String(20), default="")  # optional accent: "", blue, green, amber, red, violet
+    instructions: Mapped[str] = mapped_column(Text, default="")
+    # New chats started inside the project go to this agent (None = the Chief).
+    default_agent_id: Mapped[int | None] = mapped_column(ForeignKey("agent.id", ondelete="SET NULL"))
+    position: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Conversation(CompanyScoped, TimestampMixin, Base):
@@ -20,6 +37,10 @@ class Conversation(CompanyScoped, TimestampMixin, Base):
     agent_id: Mapped[int] = mapped_column(ForeignKey("agent.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(200), default="New chat")
     updated_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow, index=True)
+    # Deleting a project keeps its chats (they move back to Recent).
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("chat_project.id", ondelete="SET NULL"), index=True)
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
 
 
 class Message(TimestampMixin, Base):

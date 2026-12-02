@@ -1,10 +1,12 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { AlertCircle, Check, CirclePause, CirclePlay, MessageSquare, Play, ShieldQuestion, Sparkles, Square } from "lucide-react";
 import { selectClass } from "@/components/agents/agent-form";
+import { NeedsAttention } from "@/components/activity/needs-attention";
 import { RunList } from "@/components/runs/run-list";
 import { useAgents } from "@/hooks/use-agents";
 import { usd } from "@/lib/format";
@@ -44,11 +46,12 @@ function describe(e: ActivityEvent): { icon: typeof Play; text: string; tone?: "
 }
 
 export default function ActivityPage() {
+  usePageTitle("Activity");
   const { data: agents } = useAgents();
   const [agentId, setAgentId] = useState("");
   const [feed, setFeed] = useState<ActivityEvent[]>([]);
   const [live, setLive] = useState(false);
-  const { data: runs, mutate: refreshRuns } = useSWR<RunRow[]>(`/api/runs?limit=40${agentId ? `&agent_id=${agentId}` : ""}`, { refreshInterval: 30_000 });
+  const { data: runs, mutate: refreshRuns, error: runsError } = useSWR<RunRow[]>(`/api/runs?limit=40${agentId ? `&agent_id=${agentId}` : ""}`, { refreshInterval: 30_000 });
 
   useEffect(() => {
     const source = new EventSource(`/api/activity/stream${agentId ? `?agent_id=${agentId}` : ""}`);
@@ -88,6 +91,7 @@ export default function ActivityPage() {
           ))}
         </select>
       </div>
+      <NeedsAttention />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <section>
@@ -126,7 +130,7 @@ export default function ActivityPage() {
         </section>
         <section>
           <h2 className="mb-3 font-medium">Recent runs</h2>
-          <RunList runs={runs} showAgent />
+          <RunList runs={runs} showAgent error={runsError} onRetry={() => void refreshRuns()} />
         </section>
       </div>
     </div>

@@ -31,6 +31,7 @@ class AgentSpec(BaseModel):
     tools: list[str] = Field(default_factory=list)
     heartbeat_cron: str | None = Field(default=None, description="5-field cron in IST, or empty for on-demand")
     duties: list[dict[str, Any]] = Field(default_factory=list)
+    heartbeat_checklist: str = Field(default="", max_length=4000, description="Standing checklist worked through on every heartbeat")
     monthly_budget_usd: float = Field(default=10.0, ge=0, le=1000)
     manager_id: int | None = None
     avatar: str = Field(default="🤖", max_length=16)

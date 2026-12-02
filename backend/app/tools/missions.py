@@ -26,6 +26,7 @@ class MissionInput(BaseModel):
     title: str = Field(max_length=200, description="Short name of the whole job")
     brief: str = Field(description="What the Board asked for, in full, including any details they gave")
     steps: list[Step] = Field(min_length=1, max_length=missions.MAX_STEPS)
+    review: bool = Field(default=True, description="Review each step's result before later steps use it (recommended; turn off only for trivial jobs)")
 
 
 async def _mission(ctx: ToolContext, args: MissionInput) -> str:
@@ -35,7 +36,8 @@ async def _mission(ctx: ToolContext, args: MissionInput) -> str:
             raise ToolError("Unknown agent.")
         try:
             mission, steps = await missions.start(db, lead=lead, title=args.title, brief=args.brief, steps=[s.model_dump() for s in args.steps],
-                                                  conversation_id=ctx.conversation_id, created_by=f"agent:{lead.id}")  # fmt: skip
+                                                  conversation_id=ctx.conversation_id, created_by=f"agent:{lead.id}",
+                                                  review_gate=args.review)  # fmt: skip
         except missions.MissionError as exc:
             raise ToolError(str(exc)) from exc
         started = [n for n, t in enumerate(steps, 1) if t.status.value == "todo"]
@@ -94,4 +96,66 @@ register(Tool(
     name="team_message",
     description="Send a message to a teammate (a question, an input they need, or something you found for them). It wakes them.",
     input_model=TeamMessageInput, side_effect="write", handler=_team_message, status=lambda a: f"Messaged {a.to}",
+))  # fmt: skip
+
+
+
+class WatcherCreateInput(BaseModel):
+    name: str = Field(max_length=120, description="What it watches, e.g. 'WATI pricing page'")
+    url: str = Field(description="Public page or RSS feed (https://...)")
+    every_minutes: int = Field(default=180, ge=15, le=10080)
+    condition: str = Field(default="change", description="change | contains | missing")
+    keyword: str = Field(default="", description="For contains/missing: the word or phrase")
+    agent: str | None = Field(default=None, description="Agent who gets a task when it fires (default: just alert the Board)")
+    instruction: str = Field(default="", description="What that agent should do with the change")
+
+
+async def _watcher_create(ctx: ToolContext, args: WatcherCreateInput) -> str:
+    from app.models import Watcher
+
+    if not args.url.startswith(("https://", "http://")) or args.condition not in ("change", "contains", "missing"):
+        raise ToolError("Use an https:// address and condition change, contains or missing.")
+    if args.condition != "change" and not args.keyword.strip():
+        raise ToolError("contains/missing needs a keyword.")
+    async with sessionmaker()() as db:
+        agent = (await db.execute(select(Agent).where(Agent.name == args.agent.strip()))).scalars().first() if args.agent else None
+        if args.agent and agent is None:
+            raise ToolError(f"No teammate called {args.agent!r}.")
+        w = Watcher(name=args.name, url=args.url, every_minutes=args.every_minutes, condition=args.condition, keyword=args.keyword,
+                    action="task" if agent else "alert", agent_id=agent.id if agent else None, instruction=args.instruction)  # fmt: skip
+        db.add(w)
+        await db.commit()
+        wid = w.id
+    target = f"task for {agent.name}" if agent else "alert the Board"
+    return f"Watcher #{wid} set: {args.name}, checked every {args.every_minutes} min ({target})."
+
+
+register(Tool(
+    name="watcher_create",
+    description="Watch a public page or RSS feed (a competitor's prices, a tender list, news) and alert the Board or give a teammate a task when it changes.",
+    input_model=WatcherCreateInput, side_effect="write", handler=_watcher_create, status=lambda a: f"Watching {a.name}",
+))  # fmt: skip
+
+
+
+class DeepResearchInput(BaseModel):
+    question: str = Field(min_length=10, max_length=2000, description="The research question, with any context the Board gave")
+    angles: list[str] = Field(default_factory=list, max_length=4, description="Optional: 3-4 angles to cover (else planned automatically)")
+
+
+async def _deep_research(ctx: ToolContext, args: DeepResearchInput) -> str:
+    from app.runtime.queue import spawn
+    from app.services import research
+
+    job = await research.start(lead_agent_id=ctx.agent_id, question=args.question, conversation_id=ctx.conversation_id, angles=args.angles)
+    spawn(research.run(job.id))
+    await ctx.card({"kind": "research", "job_id": job.id, "title": f"Research: {args.question[:120]}"})
+    return (f"Deep research #{job.id} started: researchers are covering the question from several angles in parallel; "
+            "the comparison and the sourced report are posted to this chat automatically. Tell the Board in one line.")
+
+
+register(Tool(
+    name="deep_research",
+    description="Deep research mode: 3-4 researchers cover a big question from different angles in parallel, findings are compared, and a sourced report is written. Use for market/competitor/strategy questions, not quick facts.",
+    input_model=DeepResearchInput, side_effect="write", handler=_deep_research, status=lambda a: "Started deep research",
 ))  # fmt: skip

@@ -1,9 +1,11 @@
 "use client";
 
+import { ConfirmButton } from "@/components/confirm-button";
 import { useState } from "react";
 import useSWR from "swr";
 import { AlertTriangle, Loader2, Plug, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { selectClass } from "@/components/agents/agent-form";
 import { EmptyState } from "@/components/empty-state";
 import { Badge } from "@/components/ui/badge";
@@ -91,9 +93,9 @@ function ServerCard({ s, onChange }: { s: McpServerRow; onChange: () => Promise<
           <Button variant="ghost" size="icon-sm" aria-label={`Refresh ${s.label}`} disabled={busy} onClick={() => void run(() => api(`/api/mcp/${s.id}/refresh`, { method: "POST" }), "Tools refreshed")}>
             {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s.label}`} disabled={busy} onClick={() => void run(() => api(`/api/mcp/${s.id}`, { method: "DELETE" }), "Removed")}>
+          <ConfirmButton variant="ghost" size="icon-sm" aria-label={`Remove ${s.label}`} disabled={busy} title={`Remove the app “${s.label}”?`} description="Agents lose its tools; actions waiting for approval from it can’t run any more." confirmLabel="Remove" onConfirm={() => run(() => api(`/api/mcp/${s.id}`, { method: "DELETE" }), "Removed")}>
             <Trash2 />
-          </Button>
+          </ConfirmButton>
         </div>
       </div>
       {s.last_error && (
@@ -133,9 +135,9 @@ function ServerCard({ s, onChange }: { s: McpServerRow; onChange: () => Promise<
   );
 }
 
-/** Settings → Connected apps: MCP servers agents can use, with Allowed / Ask first / Off per action. */
+/** Settings → Plugins → Connected apps: MCP servers agents can use, with Allowed / Ask first / Off per action. */
 export function ConnectedApps() {
-  const { data, mutate } = useSWR<McpServerRow[]>("/api/mcp");
+  const { data, mutate, error: dataError } = useSWR<McpServerRow[]>("/api/mcp");
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [saving, setSaving] = useState(false);
@@ -179,7 +181,9 @@ export function ConnectedApps() {
           <Plus /> Add app
         </Button>
       </div>
-      {!data ? (
+      {!data && dataError ? (
+        <LoadError error={dataError} onRetry={() => void mutate()} />
+        ) : !data ? (
         <Skeleton className="h-24 w-full" />
       ) : data.length === 0 ? (
         <EmptyState icon={Plug} title="No connected apps" description="Add an MCP server by URL, or by command (for servers you run with npx)." />

@@ -4,10 +4,12 @@ import { useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { AlertCircle, Check, CheckCircle2, CircleSlash, Clock, Loader2, XCircle } from "lucide-react";
+import { LoadError } from "@/components/load-error";
 import { Markdown } from "@/components/chat/markdown";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ago, usd } from "@/lib/format";
+import { RunTimeline } from "@/components/runs/run-timeline";
+import { ago, plainText, usd } from "@/lib/format";
 import type { RunRow } from "@/lib/types";
 
 const TRIGGER: Record<string, string> = {
@@ -17,6 +19,7 @@ const TRIGGER: Record<string, string> = {
   heartbeat: "Heartbeat",
   duty: "Scheduled duty",
   manual: "Manual",
+  mission: "Mission",
 };
 
 export function RunStatusIcon({ status }: { status: RunRow["status"] }) {
@@ -42,7 +45,8 @@ function duration(r: RunRow): string {
 }
 
 function RunDetail({ id }: { id: number }) {
-  const { data: run } = useSWR<RunRow>(`/api/runs/${id}`, { refreshInterval: (d) => (d && (d.status === "running" || d.status === "queued") ? 2000 : 0) });
+  const { data: run, error: runError, mutate: runReload } = useSWR<RunRow>(`/api/runs/${id}`, { refreshInterval: (d) => (d && (d.status === "running" || d.status === "queued") ? 2000 : 0) });
+  if (!run && runError) return <LoadError error={runError} onRetry={() => void runReload()} />;
   if (!run) return <Skeleton className="h-40 w-full" />;
   return (
     <div className="space-y-4 text-sm">
@@ -60,6 +64,12 @@ function RunDetail({ id }: { id: number }) {
         <span>{usd(run.cost_usd)}</span>
       </div>
       {run.note && <p className="rounded-lg bg-muted/50 p-2 text-xs">{run.note}</p>}
+      {run.status !== "queued" && run.status !== "skipped" && (
+        <div>
+          <p className="mb-2 text-xs font-medium text-muted-foreground">Timeline</p>
+          <RunTimeline id={run.id} live={run.status === "running"} />
+        </div>
+      )}
       <div>
         <p className="mb-2 text-xs font-medium text-muted-foreground">Steps</p>
         {(run.step_list ?? []).length === 0 ? (
@@ -102,8 +112,9 @@ function RunDetail({ id }: { id: number }) {
 }
 
 /** Table of runs; click one for its full step log. */
-export function RunList({ runs, showAgent }: { runs: RunRow[] | undefined; showAgent?: boolean }) {
+export function RunList({ runs, showAgent, error, onRetry }: { runs: RunRow[] | undefined; showAgent?: boolean; error?: unknown; onRetry?: () => void }) {
   const [open, setOpen] = useState<number | null>(null);
+  if (!runs && error) return <LoadError error={error} what="runs" onRetry={onRetry} />;
   if (!runs) return <Skeleton className="h-32 w-full rounded-xl" />;
   if (runs.length === 0) return <p className="text-sm text-muted-foreground">No runs yet.</p>;
   return (
@@ -111,7 +122,7 @@ export function RunList({ runs, showAgent }: { runs: RunRow[] | undefined; showA
       <ul className="divide-y rounded-xl border">
         {runs.map((r) => (
           <li key={r.id}>
-            <button type="button" onClick={() => setOpen(r.id)} className="flex w-full items-start gap-3 p-3 text-left text-sm hover:bg-muted/40">
+            <button type="button" disabled={r.private} title={r.private ? "Private chat: only its owner can open it" : undefined} onClick={() => setOpen(r.id)} className="flex w-full items-start gap-3 p-3 text-left text-sm hover:bg-muted/40 disabled:cursor-default disabled:hover:bg-transparent">
               <span className="mt-0.5">
                 <RunStatusIcon status={r.status} />
               </span>
@@ -127,7 +138,7 @@ export function RunList({ runs, showAgent }: { runs: RunRow[] | undefined; showA
                   <span>· {ago(r.created_at)}</span>
                   {r.steps > 0 && <span>· {r.steps} steps</span>}
                 </span>
-                <span className="mt-0.5 line-clamp-2 block">{r.error ?? (r.summary || (r.status === "skipped" ? "Nothing to do — no AI call made." : "…"))}</span>
+                <span className="mt-0.5 line-clamp-2 block">{r.error ?? (plainText(r.summary) || (r.status === "skipped" ? "Nothing to do — no AI call made." : "…"))}</span>
               </span>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{r.cost_usd > 0 ? usd(r.cost_usd) : ""}</span>
             </button>

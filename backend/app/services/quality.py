@@ -202,3 +202,85 @@ async def cases_out(agent_id: int) -> list[dict[str, Any]]:
                         "created_at": c.created_at.isoformat() if c.created_at else None, "runs": [run_out(r) for r in runs]})  # fmt: skip
         return out
 
+
+
+# --------------------------------------------------------------------------------------------- auto re-checks
+
+_pending: dict[int, Any] = {}
+REGRESSION_POINTS = 2  # a score this much lower than the previous run (or pass -> fail) is a regression
+
+
+def schedule_auto_check(agent_id: int) -> None:
+    """After an agent's setup changed: re-run its quality checks once edits settle (QUALITY_AUTO_DELAY_S).
+    Several quick edits share one run, which uses the latest setup."""
+    import asyncio
+
+    from app.db import tenancy
+    from app.runtime.queue import spawn
+
+    if agent_id in _pending and not _pending[agent_id].done():
+        return
+    company_id = tenancy.current_company.get()
+
+    async def later() -> None:
+        try:
+            await asyncio.sleep(max(0, get_settings().quality_auto_delay_s))
+            with tenancy.use_company(company_id):
+                await auto_check(agent_id)
+        finally:
+            _pending.pop(agent_id, None)
+
+    task = asyncio.get_running_loop().create_task(later())
+    _pending[agent_id] = task
+    spawn(_wait(task))
+
+
+async def _wait(task: Any) -> None:
+    await task
+
+
+async def auto_check(agent_id: int) -> list[dict[str, Any]]:
+    """Re-run every check for the agent; alert the Board if any score dropped. Returns the regressions."""
+    from app.services import alerts
+
+    async with sessionmaker()() as db:
+        company = await tenancy_row(db)
+        if company is not None and (company.settings_json or {}).get("quality_auto_run") is False:
+            return []
+        agent = await db.get(Agent, agent_id)
+        cases = list((await db.execute(select(EvalCase).where(EvalCase.agent_id == agent_id).order_by(EvalCase.id))).scalars())
+        busy = (await db.execute(select(EvalRun.id).where(EvalRun.agent_id == agent_id, EvalRun.status == "running").limit(1))).first()
+        if agent is None or not cases or busy is not None:
+            return []
+        previous = {}
+        for c in cases:
+            prev = (await db.execute(select(EvalRun).where(EvalRun.case_id == c.id, EvalRun.status == "done")
+                                     .order_by(EvalRun.id.desc()).limit(1))).scalars().first()  # fmt: skip
+            previous[c.id] = (prev.score, prev.passed, prev.agent_version) if prev else None
+        agent_name = agent.name
+    regressions: list[dict[str, Any]] = []
+    for c in cases:
+        run_id = await start_run(c.id)
+        await execute_run(run_id)
+        async with sessionmaker()() as db:
+            run = await db.get(EvalRun, run_id)
+        before = previous.get(c.id)
+        if run is None or run.status != "done" or before is None or run.score is None or before[0] is None:
+            continue
+        dropped = run.score <= before[0] - REGRESSION_POINTS or (before[1] is True and run.passed is False)
+        if dropped:
+            regressions.append({"case": c.name, "before": before[0], "after": run.score, "from_version": before[2], "to_version": run.agent_version})
+    if regressions:
+        lines = "; ".join(f"{r['case']}: {r['before']} → {r['after']}" for r in regressions)
+        version = regressions[0]["to_version"]
+        await alerts.fire(f"quality:{agent_id}:{version}:{'|'.join(r['case'] for r in regressions)}", kind="quality", level="warning",
+                          title=f"Quality dropped for {agent_name} after its latest change" + (f" (v{version})" if version else ""),
+                          body=f"{lines}. Compare on the agent's Quality tab, and roll back from History if needed.",
+                          link=f"/agents/{agent_id}")  # fmt: skip
+    return regressions
+
+
+async def tenancy_row(db: Any) -> Any:
+    from app.db import tenancy
+
+    return await tenancy.current_row(db)

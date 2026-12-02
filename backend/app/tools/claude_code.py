@@ -22,7 +22,7 @@ from app.config import get_settings
 from app.db.session import sessionmaker
 from app.models import Agent, Task
 from app.services import tasks as task_svc
-from app.tools.base import Tool, ToolContext, ToolError, register
+from app.tools.base import Tool, ToolContext, ToolError, founders_integration, register
 
 FIRE_URL = re.compile(r"^https://api\.anthropic\.com/v1/claude_code/routines/[A-Za-z0-9_]+/fire$")
 MAX_TEXT = 65_536
@@ -43,6 +43,7 @@ def _payload(task: Task, args: DelegateInput) -> str:
 
 
 async def _check(_ctx: ToolContext, args: DelegateInput) -> None:
+    founders_integration("The Claude Code routine")
     s = get_settings()
     if not s.routine_fire_url or not s.routine_fire_token:
         raise ToolError("The Claude Code bridge isn't set up (ROUTINE_FIRE_URL / ROUTINE_FIRE_TOKEN). Ask the Board, or write a spec instead.")
@@ -55,6 +56,7 @@ async def _check(_ctx: ToolContext, args: DelegateInput) -> None:
 
 
 async def _fire(ctx: ToolContext, args: DelegateInput) -> str:
+    founders_integration("The Claude Code routine")
     s = get_settings()
     if not FIRE_URL.match(s.routine_fire_url):
         raise ToolError("ROUTINE_FIRE_URL must look like https://api.anthropic.com/v1/claude_code/routines/trig_…/fire")

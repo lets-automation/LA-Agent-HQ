@@ -54,14 +54,18 @@
   --status-good: #0ca30c;
   --status-warning: #fab219;
   --status-critical: #d03b3b;
+  /* Status colors carry meaning only: working = blue, needs you = amber, done = green, failed = red. Text next to
+     them stays the normal text color (amber/green text on white is too faint); the color goes on icons, dots and tints. */
+  --status-working: #2a78d6;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
+  /* Brand: main buttons and the logo only (white text on it: 5.6:1). */
+  --primary: #4f5bd5;
+  --primary-foreground: #ffffff;
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
@@ -71,7 +75,7 @@
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --ring: #6d78e6;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -89,39 +93,44 @@
 }
 
 .dark {
-  /* Data-viz tokens (validated against the dark surface) */
+  /* Soft dark (no pure black): page #0f1115, sidebar a step darker, cards a step lighter. Text contrast on cards:
+     body 14:1, muted 7.9:1. Data-viz series color validated against the dark surface. */
   --chart-series: #3987e5;
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --status-good: #3ccb7f;
+  --status-warning: #f5b03b;
+  --status-critical: #ff6b6b;
+  --status-working: #4ea1ff;
+  --background: #0f1115;
+  --foreground: #eef0f3;
+  --card: #171a20;
+  --card-foreground: #eef0f3;
+  --popover: #1b1f26;
+  --popover-foreground: #eef0f3;
+  --primary: #5b67e0;
+  --primary-foreground: #ffffff;
+  --secondary: #1e222a;
+  --secondary-foreground: #eef0f3;
+  --muted: #1e222a;
+  --muted-foreground: #a9b0bb;
+  --accent: #232832;
+  --accent-foreground: #eef0f3;
+  --destructive: #ff6b6b;
+  --border: #262a33;
+  --input: #2e333d;
+  --ring: #7c86f0;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar: #0b0d10;
+  --sidebar-foreground: #eef0f3;
+  --sidebar-primary: #5b67e0;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1b1f27;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #1d2027;
+  --sidebar-ring: #7c86f0;
 }
 
 @layer base {

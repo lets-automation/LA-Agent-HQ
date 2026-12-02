@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { Download, FileText, Link2, Table2 } from "lucide-react";
-import { ago } from "@/lib/format";
+import { Download, FileText, Link2, Presentation, Table2 } from "lucide-react";
+import { ago, downloadFormat } from "@/lib/format";
 import type { Deliverable } from "@/lib/types";
 
-const ICON = { markdown: FileText, file: FileText, link: Link2, dataset: Table2 };
+const ICON = { markdown: FileText, file: FileText, link: Link2, dataset: Table2, slides: Presentation };
 
 export function DeliverableList({ items }: { items: Deliverable[] }) {
   if (items.length === 0) return <p className="text-sm text-muted-foreground">No deliverables yet.</p>;
@@ -21,7 +21,7 @@ export function DeliverableList({ items }: { items: Deliverable[] }) {
               {d.agent_avatar} {d.agent_name} · {ago(d.created_at)}
             </span>
             <a
-              href={`/api/deliverables/${d.id}/download?format=${d.kind === "dataset" ? "xlsx" : "docx"}`}
+              href={`/api/deliverables/${d.id}/download?format=${downloadFormat(d.kind).format}`}
               className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
               aria-label={`Download ${d.title}`}
             >

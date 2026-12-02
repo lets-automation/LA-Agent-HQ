@@ -1,15 +1,17 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
 import { ArrowLeft, Download, ExternalLink } from "lucide-react";
 import { Markdown } from "@/components/chat/markdown";
+import { SlidesPreview } from "@/components/tasks/slides-preview";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api";
-import { ago } from "@/lib/format";
+import { ago, downloadFormat } from "@/lib/format";
 import type { Deliverable } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +49,7 @@ function parseCsv(text: string): string[][] {
 export default function DeliverablePage() {
   const { id } = useParams<{ id: string }>();
   const { data: d, error } = useSWR<Deliverable>(`/api/deliverables/${id}`);
+  usePageTitle(d?.title ?? "Deliverable");
 
   if (error) return <p className="p-8 text-sm text-muted-foreground">{error instanceof ApiError ? error.message : "Couldn't load this deliverable."}</p>;
   if (!d) {
@@ -83,17 +86,17 @@ export default function DeliverablePage() {
           </a>
         ) : (
           <div className="flex gap-2">
-            <a href={`/api/deliverables/${d.id}/download?format=${d.kind === "dataset" ? "xlsx" : "docx"}`} className={buttonVariants()}>
-              <Download /> {d.kind === "dataset" ? "Excel" : "Word"}
+            <a href={`/api/deliverables/${d.id}/download?format=${downloadFormat(d.kind).format}`} className={buttonVariants()}>
+              <Download /> {downloadFormat(d.kind).label}
             </a>
             {d.kind === "markdown" && (
               <a href={`/api/deliverables/${d.id}/download?format=proposal`} className={buttonVariants({ variant: "outline" })} title="Word with the Lets Automation letterhead">
                 <Download /> Proposal
               </a>
             )}
-            <a href={`/api/deliverables/${d.id}/download?format=${d.kind === "dataset" ? "csv" : "md"}`} className={cn(buttonVariants({ variant: "outline" }))}>
+            {d.kind !== "slides" && <a href={`/api/deliverables/${d.id}/download?format=${d.kind === "dataset" ? "csv" : "md"}`} className={cn(buttonVariants({ variant: "outline" }))}>
               {d.kind === "dataset" ? "CSV" : "Markdown"}
-            </a>
+            </a>}
           </div>
         )}
       </div>
@@ -120,6 +123,8 @@ export default function DeliverablePage() {
               </TableBody>
             </Table>
           </div>
+        ) : d.kind === "slides" ? (
+          <SlidesPreview content={d.content} />
         ) : d.kind === "link" ? (
           <p className="break-all text-sm">{d.content}</p>
         ) : (

@@ -22,6 +22,7 @@ from app.db import tenancy
 from app.db.session import get_db
 from app.models import Agent, AgentStatus, Company, User
 from app.services import templates
+from app.services.export import content_disposition
 
 router = APIRouter(prefix="/api/companies", tags=["companies"])
 
@@ -77,8 +78,8 @@ async def update(company_id: int, body: CompanyPatch, _: User = Depends(admin_us
     if body.key_env is not None:
         if await tenancy.is_primary(db, company.id):
             raise HTTPException(400, "Your own company uses ANTHROPIC_API_KEY (or your subscription), set in .env.")
-        if not templates.KEY_ENV_RE.match(body.key_env.strip()):
-            raise HTTPException(400, "Use a .env variable name like ACME_ANTHROPIC_API_KEY.")
+        if problem := templates.key_env_problem(body.key_env.strip()):
+            raise HTTPException(400, problem)
         company.settings_json = {**(company.settings_json or {}), "anthropic_key_env": body.key_env.strip()}
         flag_modified(company, "settings_json")
     await db.commit()
@@ -108,9 +109,8 @@ async def export(company_id: int, _: User = Depends(admin_user), db: AsyncSessio
         raise HTTPException(404, "Company not found.")
     with tenancy.use_company(company.id):
         data = await templates.export_company(db, company)
-    safe = "".join(ch if ch.isalnum() else "-" for ch in company.name).strip("-").lower() or "company"
     return Response(json.dumps(data, ensure_ascii=False, indent=2), media_type="application/json",
-                    headers={"Content-Disposition": f'attachment; filename="{safe}-template.json"'})  # fmt: skip
+                    headers={"Content-Disposition": content_disposition(f"{company.name} template.json", "company-template")})  # fmt: skip
 
 
 class DeleteIn(BaseModel):

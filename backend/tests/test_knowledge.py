@@ -15,7 +15,7 @@ from app.models import Agent, Deliverable, KnowledgeChunk, KnowledgeDoc, Memory,
 from app.rag import store
 from app.runtime import queue
 from tests.conftest import login
-from tests.fakes import FakeAnthropic, is_tool_result_turn, reply, text, tool
+from tests.fakes import FakeAnthropic, first_user_text, is_tool_result_turn, reply, text, tool
 from tests.pdf import make_pdf
 from tests.test_chat import ORIGIN
 
@@ -106,7 +106,7 @@ async def test_sales_writer_cites_our_pricing_and_case_study(client: httpx.Async
                          tool("knowledge_search", {"query": "diamond case study results"}))
         results = [b["content"] for b in kw["messages"][-1]["content"]]
         assert "Rs 40,000 setup" in results[0] and "70 percent" in results[1]  # the tool gave it our real docs
-        tid = int(re.search(r"Task #(\d+)", kw["messages"][0]["content"]).group(1))  # type: ignore[union-attr]
+        tid = int(re.search(r"Task #(\d+)", first_user_text(kw)).group(1))  # type: ignore[union-attr]
         if any(getattr(b, "name", None) == "save_deliverable" for b in kw["messages"][-2]["content"]):
             return reply(text("Proposal saved."))
         return reply(tool("save_deliverable", {

@@ -18,7 +18,7 @@ from app.db.base import utcnow
 from app.db.session import sessionmaker
 from app.models import Lead, LeadStatus
 from app.services import outreach
-from app.tools.base import Tool, ToolContext, ToolError, register
+from app.tools.base import Tool, ToolContext, ToolError, founders_integration, register
 
 TIMEOUT_S = 20
 
@@ -51,6 +51,7 @@ class WhatsAppInput(BaseModel):
 
 
 async def _whatsapp_check(_ctx: ToolContext, args: WhatsAppInput) -> None:
+    founders_integration("WhatsApp sending")
     if not 10 <= len(re.sub(r"\D", "", args.to)) <= 13:
         raise ToolError("That doesn't look like a phone number with country code, e.g. +91 98250 12345.")
     await _check_lead(args.lead_id)
@@ -92,7 +93,27 @@ async def _send_cloud_api(args: WhatsAppInput) -> None:
     raise ToolError(f"WhatsApp refused the message (HTTP {r.status_code}): {str(err.get('message') or r.text)[:200]}")
 
 
+async def send_raw(args: WhatsAppInput) -> bool:
+    """Send through the Cloud API or the webhook. False when WhatsApp isn't connected. Raises ToolError."""
+    s = get_settings()
+    if s.whatsapp_cloud_token and s.whatsapp_phone_number_id:
+        await _send_cloud_api(args)
+        return True
+    if not s.whatsapp_webhook_url:
+        return False
+    headers = {"Authorization": f"Bearer {s.whatsapp_webhook_token}"} if s.whatsapp_webhook_token else {}
+    async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
+        try:
+            r = await client.post(s.whatsapp_webhook_url, json={"to": args.to, "message": args.message, "lead_id": args.lead_id}, headers=headers)
+        except httpx.HTTPError as exc:
+            raise ToolError(f"Couldn't reach the WhatsApp service ({exc.__class__.__name__}).") from exc
+    if r.status_code >= 300:
+        raise ToolError(f"The WhatsApp service answered HTTP {r.status_code}: {r.text[:200]}")
+    return True
+
+
 async def _whatsapp(ctx: ToolContext, args: WhatsAppInput) -> str:
+    founders_integration("WhatsApp sending")
     s = get_settings()
     if s.whatsapp_cloud_token and s.whatsapp_phone_number_id:
         await _send_cloud_api(args)
@@ -123,6 +144,7 @@ class EmailInput(BaseModel):
 
 
 async def _email_check(_ctx: ToolContext, args: EmailInput) -> None:
+    founders_integration("Email sending")
     await _check_lead(args.lead_id)
     await _lead_status(args.lead_id, LeadStatus.drafted)
 
@@ -145,6 +167,7 @@ def _smtp_send(msg: EmailMessage) -> None:
 
 
 async def _email(ctx: ToolContext, args: EmailInput) -> str:
+    founders_integration("Email sending")
     s = get_settings()
     if not s.smtp_host or not s.smtp_from:
         return "Approved, but email isn't connected (SMTP_HOST / SMTP_FROM), so it was NOT sent. Copy it and send it yourself."

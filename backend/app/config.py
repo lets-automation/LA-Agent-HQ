@@ -71,6 +71,15 @@ class Settings(BaseSettings):
 
     # Telegram bot for the Board (alerts, approvals with buttons, chat with the Chief). Create one with @BotFather.
     telegram_bot_token: str = ""
+    # Voice notes (Telegram): local speech-to-text with faster-whisper (model downloaded once to FILES_DIR/models).
+    # tiny | base | small | medium (small understands Gujarati/Hindi much better than base, but is slower on CPU).
+    voice_transcription: bool = True
+    voice_model: str = "small"
+    # Slack (Socket Mode: no public URL needed). Bot token xoxb-… and app-level token xapp-… (connections:write).
+    slack_bot_token: str = ""
+    slack_app_token: str = ""
+    # Discord bot token (DM the bot to chat; needs the Message Content intent off is fine for DMs).
+    discord_bot_token: str = ""
     # SMTP for approved emails.
     smtp_host: str = ""
     smtp_port: int = 587
@@ -114,6 +123,27 @@ class Settings(BaseSettings):
     codex_model_chief: str = ""
     codex_model_worker: str = ""
     codex_model_cheap: str = ""
+    # Self-healing: a failed background run is retried this many times in total, after these waits (minutes).
+    run_max_attempts: int = 3
+    run_retry_minutes: str = "2,10"
+    # Quality checks re-run automatically this long after an agent's setup changes (edits are batched).
+    quality_auto_delay_s: int = 60
+    # OpenTelemetry tracing (runs, model calls, tool calls). Set the OTLP/HTTP endpoint of your collector to turn it on;
+    # OTEL_EXPORTER_OTLP_HEADERS etc. are read by the exporter itself.
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_statement_timeout_ms: int = 60_000  # a single query never runs longer than this (Postgres)
+    # "Sign in with Google" for connected apps (Gmail, Calendar, Drive… MCP servers): your own Google Cloud OAuth client
+    # (Web application) with the redirect URI  <PUBLIC_URL>/api/mcp/oauth/callback . Guide: docs/apps-skills-quality.md
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    # The address people open the app at (sign-in providers send the browser back here).
+    public_url: str = "http://localhost:3000"
+    # Key for encrypting stored sign-ins (any long random text). Empty = derived from SESSION_SECRET.
+    app_encryption_key: str = ""
+    log_level: str = "INFO"  # DEBUG | INFO | WARNING (request URLs are never logged: app/logs.py)
+    otel_exporter_otlp_endpoint: str = ""
+    otel_service_name: str = "la-agent-hq"
     # Model for the helper call that runs web_search / web_fetch on the Claude plan engine.
     web_helper_model: str = "haiku"
     # Parallel CLI calls per process (subscriptions have usage limits; keep this small).
@@ -142,9 +172,21 @@ class Settings(BaseSettings):
         """Fail fast in production if security-critical settings are missing."""
         if self.is_production and len(self.session_secret) < 32:
             raise RuntimeError("SESSION_SECRET must be set (32+ random chars) in production.")
+        if self.is_production and "change-me" in (self.database_url + os.environ.get("POSTGRES_PASSWORD", "")):
+            raise RuntimeError("POSTGRES_PASSWORD is still the example value from .env.example. Set a real one (and in DATABASE_URL).")
         if not self.session_secret:
             log.warning("SESSION_SECRET not set; using a random value for this process.")
             self.session_secret = secrets.token_urlsafe(48)
+
+
+# Variables that hold the app's own (the founder's) settings and secrets. A client company's API-key variable and an
+# MCP ${VAR} reference may never name one of these (hard rule 1: client companies never use our key or integrations).
+EXTRA_PROTECTED_ENV = {"POSTGRES_PASSWORD", "PGPASSWORD", "HQ_DOMAIN", "OTEL_EXPORTER_OTLP_HEADERS", "BACKUP_KEEP_DAYS"}
+
+
+def is_protected_env(name: str) -> bool:
+    n = (name or "").strip().upper()
+    return n in {f.upper() for f in Settings.model_fields} or n in EXTRA_PROTECTED_ENV or n.startswith(("POSTGRES_", "OTEL_"))
 
 
 def env_value(name: str) -> str:

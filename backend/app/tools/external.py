@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from app.config import get_settings
 from app.db import tenancy
 from app.db.session import sessionmaker
-from app.tools.base import Tool, ToolContext, ToolError, register
+from app.tools.base import Tool, ToolContext, ToolError, founders_integration, register
 
 TIMEOUT_S = 20
 
@@ -67,7 +67,12 @@ class LinkedInInput(BaseModel):
     image_idea: str = Field(default="", description="Optional: what image/carousel should go with it")
 
 
+async def _linkedin_check(_ctx: ToolContext, args: LinkedInInput) -> None:
+    founders_integration("LinkedIn posting")
+
+
 async def _linkedin(_ctx: ToolContext, args: LinkedInInput) -> str:
+    founders_integration("LinkedIn posting")
     url = get_settings().linkedin_webhook_url
     if not url:
         return "Approved. LinkedIn isn't connected, so it was not auto-posted: copy the text from Approvals and post it."
@@ -90,6 +95,6 @@ register(Tool(
 register(Tool(
     name="post_linkedin",
     description="Publish a LinkedIn post for Lets Automation (waits for the Board's approval; the Board may edit it).",
-    input_model=LinkedInInput, side_effect="external", handler=_linkedin,
+    input_model=LinkedInInput, side_effect="external", handler=_linkedin, pre_check=_linkedin_check,
     status=lambda a: "LinkedIn post", preview=lambda a: f"LinkedIn post:\n\n{a.text}",
 ))  # fmt: skip

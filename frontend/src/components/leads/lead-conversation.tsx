@@ -3,6 +3,7 @@
 import useSWR from "swr";
 import { BellOff, Clock, Mail, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,7 +21,7 @@ function inHours(iso: string): string {
 
 /** The WhatsApp/email thread with one lead, and where its follow-up sequence stands. */
 export function LeadConversation({ leadId, onClose, onChanged }: { leadId: number | null; onClose: () => void; onChanged: () => void }) {
-  const { data, mutate } = useSWR<{ lead: LeadRow; messages: LeadMessageRow[] }>(leadId ? `/api/leads/${leadId}/messages` : null, {
+  const { data, mutate, error: dataError } = useSWR<{ lead: LeadRow; messages: LeadMessageRow[] }>(leadId ? `/api/leads/${leadId}/messages` : null, {
     refreshInterval: 15_000,
   });
   const lead = data?.lead;
@@ -56,7 +57,9 @@ export function LeadConversation({ leadId, onClose, onChanged }: { leadId: numbe
           ) : null}
         </SheetHeader>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-          {!data ? (
+          {!data && dataError ? (
+            <LoadError error={dataError} onRetry={() => void mutate()} />
+            ) : !data ? (
             <Skeleton className="h-40 w-full" />
           ) : data.messages.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">No messages yet. Approved WhatsApp and email messages, and their replies, show up here.</p>

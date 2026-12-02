@@ -7,6 +7,7 @@ process relays them to its own subscribers (`relay_from_redis`), so the browser 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -62,9 +63,12 @@ def mark_worker_process() -> None:
 
 async def relay_from_redis() -> None:
     """API process (worker mode): forward worker events from Redis to local subscribers. Runs forever."""
+    from app.services.redis import new_pubsub_client
+
     while True:
+        pubsub = None
         try:
-            pubsub = get_redis().pubsub()
+            pubsub = new_pubsub_client().pubsub()
             await pubsub.subscribe(CHANNEL)
             async for msg in pubsub.listen():
                 if msg.get("type") == "message":
@@ -74,3 +78,7 @@ async def relay_from_redis() -> None:
         except Exception:  # noqa: BLE001 — reconnect after Redis hiccups
             log.warning("event relay lost Redis; retrying in 5 s")
             await asyncio.sleep(5)
+        finally:
+            if pubsub is not None:  # don't leak a connection per reconnect
+                with contextlib.suppress(Exception):
+                    await pubsub.aclose()

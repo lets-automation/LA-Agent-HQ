@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,10 +15,11 @@ from app.config import get_settings
 from app.db.session import get_db
 from app.llm.gateway import month_start
 from app.models import Agent, AgentRevision, AgentStatus, InboxItem, LLMUsage, Run, RunStatus, User
-from app.runtime.queue import enqueue_run
+from app.runtime.queue import commit_and_wake, enqueue_run
 from app.services import mcp as mcp_svc
 from app.services import revisions
 from app.services import skills as skills_svc
+from app.services import work as work_svc
 from app.services.agents import (
     AgentRuleError,
     AgentSpec,
@@ -55,6 +56,7 @@ class AgentPatch(BaseModel):
     status: AgentStatus | None = None
     avatar: str | None = Field(default=None, max_length=16)
     skills: list[int] | None = None
+    heartbeat_checklist: str | None = Field(default=None, max_length=4000)
 
 
 async def _spend_by_agent(db: AsyncSession) -> dict[int, float]:
@@ -87,7 +89,7 @@ def agent_out(a: Agent, agents: dict[int, Agent], spent: dict[int, float], *, fu
         "working": a.id in (working or set()), "unread_inbox": (unread or {}).get(a.id, 0),
     }  # fmt: skip
     if full:
-        out |= {"system_prompt": a.system_prompt, "skills": a.skills or []}
+        out |= {"system_prompt": a.system_prompt, "skills": a.skills or [], "heartbeat_checklist": a.heartbeat_checklist or ""}
     return out
 
 
@@ -118,6 +120,16 @@ async def inbox(agent_id: int, _user: User = Depends(current_user), db: AsyncSes
     items = (await db.execute(select(InboxItem).where(InboxItem.agent_id == agent_id).order_by(InboxItem.id.desc()).limit(50))).scalars()
     return [{"id": i.id, "kind": i.kind.value, "body": i.body, "ref_id": i.ref_id, "read": i.read,
              "created_at": i.created_at.isoformat() if i.created_at else None} for i in items]  # fmt: skip
+
+
+@router.get("/agents/{agent_id}/work")
+async def work(agent_id: int, limit: int = Query(default=100, ge=1, le=300), user: User = Depends(current_user),
+               db: AsyncSession = Depends(get_db)) -> dict[str, Any]:  # fmt: skip
+    """Work & progress: what this agent was asked (tasks, duties, your chats), what it delivered, done or not."""
+    agent = await db.get(Agent, agent_id)
+    if agent is None:
+        raise HTTPException(404, "Agent not found.")
+    return await work_svc.agent_work(db, agent, user, limit=limit)
 
 
 @router.post("/agents/{agent_id}/run", status_code=202)
@@ -181,7 +193,7 @@ async def update(agent_id: int, body: AgentPatch, _admin: User = Depends(admin_u
         for report in (await db.execute(select(Agent).where(Agent.manager_id == agent.id))).scalars():
             report.manager_id = agent.manager_id
     await revisions.record(db, agent, before, changed_by=f"user:{_admin.id}", reason="Edited in the app")
-    await db.commit()
+    await commit_and_wake(db)  # also re-runs quality checks when the setup changed
     agents = await _load(db)
     return agent_out(agents[agent.id], agents, await _spend_by_agent(db), full=True)
 
@@ -234,7 +246,7 @@ async def restore_revision(agent_id: int, version: int, admin: User = Depends(ad
         new = await revisions.restore(db, agent, rev, changed_by=f"user:{admin.id}")
     except AgentRuleError as exc:
         raise HTTPException(400, str(exc)) from exc
-    await db.commit()
+    await commit_and_wake(db)
     agents = await _load(db)
     return {"agent": agent_out(agents[agent.id], agents, await _spend_by_agent(db), full=True),
             "revision": revisions.revision_out(new) if new else None}  # fmt: skip

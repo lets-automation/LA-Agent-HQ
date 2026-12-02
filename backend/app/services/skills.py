@@ -66,6 +66,9 @@ async def save_version(db: AsyncSession, skill: Skill, *, instructions: str, tes
     skill.current_version = v.version
     skill.updated_at = utcnow()
     await db.flush()
+    for agent in (await db.execute(select(Agent))).scalars():  # agents using it get their quality checks re-run
+        if skill.company_wide or skill.id in [int(i) for i in (agent.skills or []) if str(i).isdigit()]:
+            db.info.setdefault("agent_changed", set()).add(agent.id)
     return v
 
 
@@ -91,16 +94,16 @@ async def valid_ids(db: AsyncSession, ids: list[int]) -> list[int]:
 async def context_for(db: AsyncSession, agent: Agent) -> str:
     """The attached skills' current instructions, for the agent's system context."""
     ids = [int(i) for i in (agent.skills or []) if str(i).isdigit()]
-    if not ids:
-        return ""
     rows = (await db.execute(select(Skill, SkillVersion).join(SkillVersion, (SkillVersion.skill_id == Skill.id) &
                                                                (SkillVersion.version == Skill.current_version))
-                             .where(Skill.id.in_(ids), Skill.archived.is_(False)).order_by(Skill.name))).all()  # fmt: skip
+                             .where(Skill.archived.is_(False), Skill.id.in_(ids) | Skill.company_wide.is_(True))
+                             .order_by(Skill.company_wide.desc(), Skill.name))).all()  # fmt: skip
     if not rows:
         return ""
     parts, used = [], 0
     for skill, version in rows:
-        block = f"## Skill: {skill.name}\n{version.instructions.strip()}"
+        label = "Company style guide" if skill.company_wide else "Skill"
+        block = f"## {label}: {skill.name}\n{version.instructions.strip()}"
         if used + len(block) > CONTEXT_MAX_CHARS:
             parts.append(f"(More skills attached but left out for length: {skill.name} …)")
             break
@@ -138,7 +141,7 @@ async def run_tests(db: AsyncSession, skill: Skill, version: SkillVersion, *, ag
 async def skill_out(db: AsyncSession, skill: Skill, *, full: bool = False) -> dict[str, Any]:
     agents = [a for a in (await db.execute(select(Agent))).scalars() if skill.id in [int(i) for i in (a.skills or []) if str(i).isdigit()]]
     out: dict[str, Any] = {"id": skill.id, "name": skill.name, "description": skill.description, "version": skill.current_version,
-                           "archived": skill.archived, "agents": [{"id": a.id, "name": a.name} for a in agents],
+                           "archived": skill.archived, "company_wide": skill.company_wide, "agents": [{"id": a.id, "name": a.name} for a in agents],
                            "updated_at": skill.updated_at.isoformat() if skill.updated_at else None}  # fmt: skip
     if full:
         cur = await current(db, skill)

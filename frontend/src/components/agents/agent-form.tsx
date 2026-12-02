@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { CronPicker, HEARTBEAT_PRESETS } from "@/components/cron-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAgents, useModels, useToolCatalog } from "@/hooks/use-agents";
-import { describeCron } from "@/lib/cron";
 import type { AgentSpec } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -108,16 +108,14 @@ export function AgentForm({
               ))}
           </select>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cron">Heartbeat (cron, IST)</Label>
-          <Input
-            id="cron"
-            placeholder="e.g. 0 9 * * *  (empty = on demand)"
-            value={spec.heartbeat_cron ?? ""}
-            onChange={(e) => set("heartbeat_cron", e.target.value)}
-          />
-          <p className="text-xs text-muted-foreground">{describeCron(spec.heartbeat_cron)}</p>
-        </div>
+        <CronPicker
+          id="cron"
+          label="When does it check in?"
+          value={spec.heartbeat_cron ?? ""}
+          onChange={(v) => set("heartbeat_cron", v)}
+          presets={HEARTBEAT_PRESETS}
+          emptyText="Only when asked: it works when it gets a task or message."
+        />
         <div className="space-y-1.5">
           <Label htmlFor="budget">Monthly budget (USD)</Label>
           <Input

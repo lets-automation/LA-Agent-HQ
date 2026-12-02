@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utcnow
@@ -38,6 +39,18 @@ async def submit(ctx: ToolContext, tool: Tool, args: BaseModel) -> Approval:
     return approval
 
 
+async def _claim(db: AsyncSession, approval: Approval, to: ApprovalStatus) -> None:
+    """Atomically move a pending approval to `to`; a second, concurrent decision (double-click, web + Telegram at once)
+    finds it already taken. Committed at once so other requests see the claim before the action is performed."""
+    res = await db.execute(update(Approval).where(Approval.id == approval.id, Approval.status == ApprovalStatus.pending)
+                           .values(status=to, decided_at=utcnow()).execution_options(synchronize_session=False))  # fmt: skip
+    if res.rowcount != 1:
+        await db.refresh(approval)
+        raise ApprovalError(f"This action was already {approval.status.value}.")
+    await db.commit()
+    await db.refresh(approval)
+
+
 async def approve(db: AsyncSession, approval: Approval, *, user_id: int, edits: dict[str, Any] | None = None, comment: str = "") -> Approval:
     """Perform the (optionally edited) action now and tell the agent the outcome. Caller commits (and wakes)."""
     if approval.status != ApprovalStatus.pending:
@@ -54,6 +67,7 @@ async def approve(db: AsyncSession, approval: Approval, *, user_id: int, edits: 
         args = tool.input_model.model_validate({**approval.payload_json, **(edits or {})})
     except ValidationError as exc:
         raise ApprovalError("The edited action isn't valid: " + "; ".join(e["msg"] for e in exc.errors())) from exc
+    await _claim(db, approval, ApprovalStatus.executing)  # from here on, no one else can perform it
     approval.payload_json, approval.preview = args.model_dump(mode="json"), tool.preview(args) or approval.preview
     approval.decided_by, approval.decided_at, approval.comment = user_id, utcnow(), comment.strip()
     ctx = ToolContext(agent_id=approval.agent_id or 0, run_id=approval.run_id, task_id=approval.task_id,
@@ -78,7 +92,8 @@ async def reject(db: AsyncSession, approval: Approval, *, user_id: int, comment:
     """Reject and tell the agent why. Caller commits (and wakes)."""
     if approval.status != ApprovalStatus.pending:
         raise ApprovalError(f"This action was already {approval.status.value}.")
-    approval.status, approval.decided_by, approval.decided_at, approval.comment = ApprovalStatus.rejected, user_id, utcnow(), comment.strip()
+    await _claim(db, approval, ApprovalStatus.rejected)
+    approval.decided_by, approval.decided_at, approval.comment = user_id, utcnow(), comment.strip()
     if approval.agent_id:
         why = f" Reason: {approval.comment}" if approval.comment else ""
         await notify(db, approval.agent_id, InboxKind.approval_result,

@@ -1,10 +1,14 @@
 "use client";
 
+import { CronPicker } from "@/components/cron-picker";
+import { usePageTitle } from "@/hooks/use-page-title";
+import { ConfirmButton } from "@/components/confirm-button";
 import { useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { Copy, Pencil, Play, Plus, Repeat, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { selectClass } from "@/components/agents/agent-form";
 import { EmptyState } from "@/components/empty-state";
 import { Badge } from "@/components/ui/badge";
@@ -38,7 +42,8 @@ function errText(err: unknown, fallback: string) {
 }
 
 function Runs({ routine }: { routine: RoutineRow }) {
-  const { data } = useSWR<RoutineRun[]>(`/api/routines/${routine.id}/runs`);
+  const { data, error: dataError, mutate: dataReload } = useSWR<RoutineRun[]>(`/api/routines/${routine.id}/runs`);
+  if (!data && dataError) return <LoadError error={dataError} onRetry={() => void dataReload()} />;
   if (!data) return <Skeleton className="h-16 w-full" />;
   if (!data.length) return <p className="text-sm text-muted-foreground">No runs yet.</p>;
   return (
@@ -58,9 +63,10 @@ function Runs({ routine }: { routine: RoutineRow }) {
 }
 
 export default function RoutinesPage() {
+  usePageTitle("Routines");
   const me = useMe();
   const isAdmin = me.role === "admin";
-  const { data, mutate } = useSWR<RoutineRow[]>("/api/routines", { refreshInterval: 30_000 });
+  const { data, mutate, error: dataError } = useSWR<RoutineRow[]>("/api/routines", { refreshInterval: 30_000 });
   const { data: agents } = useAgents();
   const [editing, setEditing] = useState<RoutineRow | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -117,7 +123,9 @@ export default function RoutinesPage() {
         )}
       </div>
 
-      {!data ? (
+      {!data && dataError ? (
+        <LoadError error={dataError} onRetry={() => void mutate()} />
+        ) : !data ? (
         <Skeleton className="h-40 w-full" />
       ) : data.length === 0 ? (
         <EmptyState
@@ -154,9 +162,9 @@ export default function RoutinesPage() {
                     <Button variant="ghost" size="icon-sm" aria-label={`Edit ${r.name}`} onClick={() => edit(r)}>
                       <Pencil />
                     </Button>
-                    <Button variant="ghost" size="icon-sm" aria-label={`Delete ${r.name}`} onClick={() => void act(() => api(`/api/routines/${r.id}`, { method: "DELETE" }), "Routine deleted")}>
+                    <ConfirmButton variant="ghost" size="icon-sm" aria-label={`Delete ${r.name}`} title={`Delete the routine “${r.name}”?`} description="Its trigger link stops working for any form or Zapier that calls it. This can’t be undone." onConfirm={() => act(() => api(`/api/routines/${r.id}`, { method: "DELETE" }), "Routine deleted")}>
                       <Trash2 />
-                    </Button>
+                    </ConfirmButton>
                   </div>
                 )}
               </div>
@@ -227,18 +235,14 @@ export default function RoutinesPage() {
                 placeholder="Find 10 new diamond and jewellery businesses in Surat with a public phone number, score them and save them as leads."
               />
             </div>
-            <div>
-              <Label htmlFor="r-cron">Schedule (cron, IST)</Label>
-              <div className="mt-1 flex flex-wrap gap-1.5">
-                {PRESETS.map((p) => (
-                  <Button key={p.label} type="button" size="sm" variant={draft.cron === p.cron ? "secondary" : "outline"} onClick={() => setDraft({ ...draft, cron: p.cron })}>
-                    {p.label}
-                  </Button>
-                ))}
-              </div>
-              <Input id="r-cron" className="mt-2 font-mono" value={draft.cron} onChange={(e) => setDraft({ ...draft, cron: e.target.value })} placeholder="0 10 * * 1-5" />
-              <p className="mt-1 text-xs text-muted-foreground">{draft.cron.trim() ? describeCron(draft.cron) : "No schedule: runs only from the trigger URL or Run now."}</p>
-            </div>
+            <CronPicker
+              id="r-cron"
+              label="When does it run?"
+              value={draft.cron}
+              onChange={(cron) => setDraft({ ...draft, cron })}
+              presets={PRESETS}
+              emptyText="No schedule: runs only from the trigger URL or Run now."
+            />
             <label className="flex items-center justify-between gap-3 text-sm">
               <span>
                 Trigger URL

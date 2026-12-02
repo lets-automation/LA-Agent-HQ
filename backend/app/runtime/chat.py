@@ -19,7 +19,7 @@ from app.db.base import utcnow
 from app.db.session import sessionmaker
 from app.llm import gateway
 from app.llm.gateway import CallMeta, LLMError
-from app.models import Agent, Conversation, Message, Role, Run, RunStatus, UploadedFile, User
+from app.models import Agent, ChatProject, Conversation, Message, Role, Run, RunStatus, UploadedFile, User
 from app.runtime.agent_loop import run_loop
 from app.runtime.context import build_system
 from app.services import files as files_svc
@@ -32,6 +32,10 @@ from app.tools.base import ToolContext, granted, tools_for
 log = logging.getLogger(__name__)
 
 HISTORY_LIMIT = 100  # messages sent to the model per turn
+# Older attachments share this budget (newest first); the rest become a one-line stub, so a chat with several big
+# files never outgrows the model's context ("prompt is too long") and doesn't re-pay for them every turn.
+OLD_FILES_CHAR_BUDGET = 150_000
+OLD_IMAGES_KEPT = 3  # user turns (counting back) whose images are still sent
 FLUSH_EVERY_S = 2.0
 _running: set[asyncio.Task[None]] = set()
 
@@ -50,6 +54,21 @@ async def _history(db: Any, conversation_id: int, upto_id: int) -> list[dict[str
     )[::-1]
     file_ids = [a["id"] for m in rows for a in (m.attachments or [])]
     files = {f.id: f for f in (await db.execute(select(UploadedFile).where(UploadedFile.id.in_(file_ids)))).scalars()} if file_ids else {}
+    # Which attachments go in full: everything on the newest user message, then older ones newest-first within budget.
+    user_rows = [m for m in rows if m.role == "user"]
+    newest_user = user_rows[-1].id if user_rows else None
+    recent_image_turns = {m.id for m in user_rows[-OLD_IMAGES_KEPT:]}
+    full_text: set[tuple[int, int]] = set()
+    budget = OLD_FILES_CHAR_BUDGET
+    for m in reversed(user_rows):
+        for a in m.attachments or []:
+            f = files.get(a["id"])
+            if f is None or f.text is None:
+                continue
+            if m.id == newest_user or len(f.text) <= budget:
+                full_text.add((m.id, f.id))
+                if m.id != newest_user:
+                    budget -= len(f.text)
     out: list[dict[str, Any]] = []
     for m in rows:
         if m.role == "assistant":
@@ -62,9 +81,16 @@ async def _history(db: Any, conversation_id: int, upto_id: int) -> list[dict[str
             if f is None:
                 continue
             if f.mime in files_svc.IMAGE_TYPES:
-                blocks.append(files_svc.image_block(f.path, f.mime))
+                if m.id in recent_image_turns:
+                    blocks.append(files_svc.image_block(f.path, f.mime))
+                else:
+                    blocks.append({"type": "text", "text": f'<image name="{f.filename}">(shown earlier in this chat)</image>'})
             elif f.text is not None:
-                blocks.append({"type": "text", "text": f'<file name="{f.filename}">\n{f.text}\n</file>'})
+                if (m.id, f.id) in full_text:
+                    blocks.append({"type": "text", "text": f'<file name="{f.filename}">\n{f.text}\n</file>'})
+                else:
+                    blocks.append({"type": "text", "text": f'<file name="{f.filename}">(shown earlier in this chat; ask the person to '
+                                                           f'attach it again if you need its exact text)</file>'})  # fmt: skip
         blocks.append({"type": "text", "text": m.content or "(see attached files)"})
         out.append({"role": "user", "content": blocks})
     while out and out[0]["role"] != "user":  # API needs a user turn first
@@ -104,9 +130,15 @@ async def run_turn(conversation_id: int, user_message_id: int, assistant_message
         user = await db.get(User, conv.user_id)
         assert user is not None
         user_id = user.id
-        who = f"You are chatting with {user.name} ({'admin, the Board' if user.role == Role.admin else 'staff member'})."
+        who = (f"You are chatting with {user.name} ({'admin, the Board' if user.role == Role.admin else 'staff member'}). "
+               "Their latest message is your task for this turn: answer exactly that, in full, even if it differs from your usual duties.")
         team = await roster_text(db, agent.id)
         skill_text = await skills_svc.context_for(db, agent)
+        project = await db.get(ChatProject, conv.project_id) if conv.project_id else None
+        project_text = ""
+        if project is not None and project.instructions.strip():
+            project_text = (f"## Project: {project.emoji} {project.name}\nThis chat belongs to the project \"{project.name}\". "
+                            f"Follow the project instructions:\n{project.instructions.strip()}")
         run = Run(agent_id=agent.id, trigger="chat", status=RunStatus.running, conversation_id=conversation_id, started_at=utcnow())
         db.add(run)
         agent.last_run_at = run.started_at
@@ -137,7 +169,7 @@ async def run_turn(conversation_id: int, user_message_id: int, assistant_message
             await flush()
 
     ctx = ToolContext(agent_id=agent.id, run_id=run_id, conversation_id=conversation_id, user_id=user_id, emit=relay, live_chat=True)
-    system = build_system(agent, company, [who, team, skill_text, await memory.context_for(agent.id)])
+    system = build_system(agent, company, [who, team, skill_text, project_text, await memory.context_for(agent.id)])
     result = await run_loop(ctx, model=agent.model, system=system, messages=messages, tools=tools_for(granted(agent), agent.model) + await mcp_svc.agent_tool_defs(agent.tools))
 
     async with sessionmaker()() as db:

@@ -1,11 +1,13 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
 import { useState } from "react";
 import useSWR from "swr";
 import { AlertTriangle, ChevronLeft, ChevronRight, OctagonAlert, Pencil, Table2 } from "lucide-react";
 import { toast } from "sonner";
 import { DailyChart } from "@/components/budget/daily-chart";
 import { Meter } from "@/components/budget/meter";
+import { UsageAnalytics } from "@/components/budget/usage-analytics";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -28,6 +30,7 @@ function monthLabel(month: string): string {
 }
 
 export default function BudgetPage() {
+  usePageTitle("Budget");
   const me = useMe();
   const [month, setMonth] = useState<string | null>(null);
   const [showTable, setShowTable] = useState(false);
@@ -224,6 +227,8 @@ export default function BudgetPage() {
               )}
             </section>
           </div>
+
+          <UsageAnalytics month={month} />
         </>
       )}
 

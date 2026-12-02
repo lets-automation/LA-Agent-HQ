@@ -1,4 +1,4 @@
-"""Chats: list/create/rename/delete conversations, send messages (SSE stream), regenerate."""
+"""Chats: list/search/create/rename/pin/move/archive/delete conversations, send messages (SSE stream), regenerate."""
 
 from __future__ import annotations
 
@@ -7,13 +7,14 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import current_user
+from app.api.projects import own_project
 from app.db.base import utcnow
 from app.db.session import get_db
 from app.models import Agent, AgentStatus, Conversation, Feedback, Message, UploadedFile, User
@@ -34,14 +35,23 @@ class ConversationOut(BaseModel):
     agent_name: str
     agent_avatar: str
     updated_at: str
+    project_id: int | None = None
+    pinned: bool = False
+    archived: bool = False
 
 
 class CreateIn(BaseModel):
     agent_id: int | None = None
+    project_id: int | None = None
 
 
-class RenameIn(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+class UpdateIn(BaseModel):
+    """Any subset: rename, move to a project (null = out of it), pin, archive."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    project_id: int | None = None
+    pinned: bool | None = None
+    archived: bool | None = None
 
 
 class SendIn(BaseModel):
@@ -49,9 +59,13 @@ class SendIn(BaseModel):
     file_ids: list[int] = Field(default_factory=list, max_length=10)
 
 
-def _conv_out(c: Conversation, a: Agent) -> ConversationOut:
+def conv_out(c: Conversation, a: Agent) -> ConversationOut:
     return ConversationOut(id=c.id, title=c.title, agent_id=a.id, agent_name=a.name, agent_avatar=a.avatar,
-                           updated_at=c.updated_at.isoformat())  # fmt: skip
+                           updated_at=c.updated_at.isoformat(), project_id=c.project_id, pinned=bool(c.pinned),
+                           archived=bool(c.archived))  # fmt: skip
+
+
+_conv_out = conv_out
 
 
 async def _own(db: AsyncSession, user: User, conversation_id: int) -> Conversation:
@@ -62,20 +76,27 @@ async def _own(db: AsyncSession, user: User, conversation_id: int) -> Conversati
 
 
 @router.get("", response_model=list[ConversationOut])
-async def list_conversations(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> list[ConversationOut]:
-    rows = await db.execute(
-        select(Conversation, Agent).join(Agent, Agent.id == Conversation.agent_id)
-        .where(Conversation.user_id == user.id).order_by(Conversation.updated_at.desc()).limit(200)
-    )  # fmt: skip
+async def list_conversations(archived: bool = Query(default=False), q: str | None = Query(default=None, max_length=200),
+                             user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> list[ConversationOut]:  # fmt: skip
+    """Your chats, newest first (archived ones only with `archived=true`). `q` searches titles and message text."""
+    query = (select(Conversation, Agent).join(Agent, Agent.id == Conversation.agent_id)
+             .where(Conversation.user_id == user.id, Conversation.archived.is_(archived)))  # fmt: skip
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        in_messages = exists().where(Message.conversation_id == Conversation.id, Message.content.ilike(like))
+        query = query.where(or_(Conversation.title.ilike(like), in_messages))
+    rows = await db.execute(query.order_by(Conversation.updated_at.desc()).limit(50 if q else 200))
     return [_conv_out(c, a) for c, a in rows.all()]
 
 
 @router.post("", response_model=ConversationOut, status_code=201)
 async def create_conversation(body: CreateIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> ConversationOut:
-    agent = await db.get(Agent, body.agent_id) if body.agent_id else await get_chief(db)
+    project = await own_project(db, user, body.project_id) if body.project_id else None
+    agent_id = body.agent_id or (project.default_agent_id if project else None)
+    agent = await db.get(Agent, agent_id) if agent_id else await get_chief(db)
     if agent is None or agent.status == AgentStatus.terminated:
         raise HTTPException(404, "That agent doesn't exist.")
-    conv = Conversation(user_id=user.id, agent_id=agent.id)
+    conv = Conversation(user_id=user.id, agent_id=agent.id, project_id=project.id if project else None)
     db.add(conv)
     await db.commit()
     await db.refresh(conv)
@@ -95,9 +116,21 @@ async def get_conversation(conversation_id: int, user: User = Depends(current_us
 
 
 @router.patch("/{conversation_id}", response_model=ConversationOut)
-async def rename_conversation(conversation_id: int, body: RenameIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> ConversationOut:
+async def update_conversation(conversation_id: int, body: UpdateIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> ConversationOut:
     conv = await _own(db, user, conversation_id)
-    conv.title = body.title.strip()
+    changes = body.model_dump(exclude_unset=True)
+    if "title" in changes:
+        if not (body.title or "").strip():
+            raise HTTPException(422, "A chat needs a title.")
+        conv.title = (body.title or "").strip()
+    if "project_id" in changes:
+        conv.project_id = (await own_project(db, user, body.project_id)).id if body.project_id else None
+    if body.pinned is not None:
+        conv.pinned = body.pinned
+    if body.archived is not None:
+        conv.archived = body.archived
+        if body.archived:
+            conv.pinned = False
     await db.commit()
     agent = await db.get(Agent, conv.agent_id)
     assert agent is not None
@@ -157,7 +190,9 @@ async def send_message(conversation_id: int, body: SendIn, user: User = Depends(
     await db.refresh(user_msg)
     await db.refresh(assistant)
     queue = start_turn(conv.id, user_msg.id, assistant.id)
-    return _sse(queue, [{"type": "start", "user_message": message_out(user_msg), "assistant_message": message_out(assistant)}])
+    first = [{"type": "start", "user_message": message_out(user_msg), "assistant_message": message_out(assistant)}]
+    await db.close()  # give the DB connection back before streaming for minutes
+    return _sse(queue, first)
 
 
 @router.post("/{conversation_id}/regenerate")
@@ -180,4 +215,6 @@ async def regenerate(conversation_id: int, user: User = Depends(current_user), d
     await db.commit()
     await db.refresh(assistant)
     queue = start_turn(conv.id, last_user.id, assistant.id)
-    return _sse(queue, [{"type": "start", "assistant_message": message_out(assistant)}])
+    first = [{"type": "start", "assistant_message": message_out(assistant)}]
+    await db.close()  # give the DB connection back before streaming for minutes
+    return _sse(queue, first)

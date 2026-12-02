@@ -1,20 +1,25 @@
-"""Settings → Connected apps (MCP). Admin only."""
+"""Settings → Plugins → Connected apps (MCP). Admin only."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import admin_user
+from app.db import tenancy
 from app.db.session import get_db
-from app.models import Agent, McpServer, User
+from app.models import Agent, AgentStatus, McpServer, User
 from app.services import mcp as svc
+from app.services import mcp_oauth
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/mcp", tags=["mcp"])
 
 
@@ -102,6 +107,63 @@ async def update(server_id: int, body: ServerPatch, _: User = Depends(admin_user
     await db.commit()
     svc.invalidate()
     return svc.server_out(s)
+
+
+@router.get("/{server_id}")
+async def get_server(server_id: int, _: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """One connected app, plus which agents can use it (an agent gets a whole app via `mcp:<slug>` in its tools)."""
+    s = await _get(db, server_id)
+    grant = f"{svc.AGENT_TOOL_PREFIX}{s.slug}"
+    agents = (await db.execute(select(Agent).where(Agent.status != AgentStatus.terminated).order_by(Agent.is_chief.desc(), Agent.name))).scalars()
+    return svc.server_out(s) | {"agents": [{"id": a.id, "name": a.name, "avatar": a.avatar, "has_access": grant in (a.tools or [])} for a in agents]}
+
+
+@router.post("/{server_id}/signin")
+async def signin(server_id: int, user: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict[str, str]:
+    """Start "Sign in with …": returns the provider's consent URL for the browser to open."""
+    s = await _get(db, server_id)
+    if not await tenancy.is_primary(db):
+        raise HTTPException(400, "Sign-in for connected apps is set up for your own company only.")
+    try:
+        url = await mcp_oauth.start(db, s, user.id)
+    except mcp_oauth.OAuthError as exc:
+        raise _bad(exc) from exc
+    flag_modified(s, "auth")
+    await db.commit()
+    return {"url": url}
+
+
+@router.delete("/{server_id}/signin", status_code=204)
+async def signout(server_id: int, _: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> None:
+    s = await _get(db, server_id)
+    await mcp_oauth.sign_out(s)
+    flag_modified(s, "auth")
+    await db.commit()
+    svc.invalidate()
+
+
+@router.get("/oauth/callback")
+async def oauth_callback(state: str = "", code: str = "", error: str = "", user: User = Depends(admin_user),
+                         db: AsyncSession = Depends(get_db)) -> RedirectResponse:  # fmt: skip
+    """Where the provider sends the browser back. Always lands on a page with a plain message."""
+    pending = mcp_oauth._pending.get(state)
+    back = f"/settings/apps/{pending['server_id']}" if pending else "/settings#plugins"
+    if error or not code:
+        mcp_oauth._pending.pop(state, None)
+        return RedirectResponse(f"{back}?signin=cancelled", status_code=303)
+    try:
+        s = await mcp_oauth.finish(db, state, code, user.id)
+    except mcp_oauth.OAuthError as exc:
+        log.warning("connected-app sign-in failed: %s", exc)
+        return RedirectResponse(f"{back}?signin=failed", status_code=303)
+    flag_modified(s, "auth")
+    await db.commit()
+    svc.invalidate()
+    try:  # list its tools again with the new sign-in
+        await svc.refresh(s.id)
+    except svc.McpError:
+        pass
+    return RedirectResponse(f"/settings/apps/{s.id}?signin=ok", status_code=303)
 
 
 @router.post("/{server_id}/refresh")

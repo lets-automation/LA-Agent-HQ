@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import admin_user, current_user
 from app.db.session import get_db
 from app.models import Agent, Skill, SkillVersion, User
+from app.runtime.queue import commit_and_wake
 from app.services import revisions
 from app.services import skills as svc
 
@@ -37,6 +38,7 @@ class SkillPatch(BaseModel):
     test_inputs: list[TestInput] | None = None
     note: str = Field(default="", max_length=300)
     archived: bool | None = None
+    company_wide: bool | None = None
 
 
 class AgentsIn(BaseModel):
@@ -102,6 +104,8 @@ async def update(skill_id: int, body: SkillPatch, admin: User = Depends(admin_us
             skill.description = body.description.strip()
         if body.archived is not None:
             skill.archived = body.archived
+        if body.company_wide is not None:
+            skill.company_wide = body.company_wide
         if body.instructions is not None or body.test_inputs is not None:
             cur = await svc.current(db, skill)
             await svc.save_version(db, skill, by=f"user:{admin.id}", note=body.note,
@@ -109,7 +113,7 @@ async def update(skill_id: int, body: SkillPatch, admin: User = Depends(admin_us
                                    test_inputs=[t.model_dump() for t in body.test_inputs] if body.test_inputs is not None else cur.test_inputs)  # fmt: skip
     except svc.SkillError as exc:
         raise _bad(exc) from exc
-    await db.commit()
+    await commit_and_wake(db)
     return await svc.skill_out(db, skill, full=True)
 
 
@@ -120,7 +124,7 @@ async def restore(skill_id: int, version: int, admin: User = Depends(admin_user)
         await svc.restore(db, skill, version, by=f"user:{admin.id}")
     except svc.SkillError as exc:
         raise _bad(exc) from exc
-    await db.commit()
+    await commit_and_wake(db)
     return await svc.skill_out(db, skill, full=True)
 
 
@@ -138,7 +142,7 @@ async def set_agents(skill_id: int, body: AgentsIn, admin: User = Depends(admin_
         agent.skills = sorted(set(has) | {skill.id}) if should else [i for i in has if i != skill.id]
         await revisions.record(db, agent, before, changed_by=f"user:{admin.id}",
                                reason=f"{'Added' if should else 'Removed'} skill {skill.name}")  # fmt: skip
-    await db.commit()
+    await commit_and_wake(db)
     return await svc.skill_out(db, skill, full=True)
 
 

@@ -32,6 +32,15 @@ export function NewTaskDialog({ open, onOpenChange, defaultGoal }: { open: boole
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [due, setDue] = useState("");
   const [busy, setBusy] = useState(false);
+  // The dialog stays mounted: start each opening from the goal selected on the page (and default priority).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setGoal(defaultGoal ? String(defaultGoal) : "");
+      setPriority("medium");
+    }
+  }
 
   async function submit() {
     setBusy(true);

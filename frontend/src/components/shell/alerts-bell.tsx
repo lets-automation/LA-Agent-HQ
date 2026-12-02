@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { AlertTriangle, Bell, CheckCheck, Info, OctagonAlert } from "lucide-react";
+import { AlertTriangle, Bell, CheckCheck, Info, OctagonAlert, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -23,7 +23,7 @@ const ICON = {
   critical: { icon: OctagonAlert, color: "var(--status-critical)" },
 } as const;
 
-/** Sidebar bell: budget warnings, plan limits, engine switches. */
+/** Sidebar bell: budget warnings, plan limits, engine switches. Each alert can be removed (it will not come back). */
 export function AlertsBell({ onNavigate }: { onNavigate?: () => void }) {
   const router = useRouter();
   const { data, mutate } = useSWR<{ alerts: AlertRow[]; unread: number }>("/api/alerts", { refreshInterval: 30_000 });
@@ -32,6 +32,24 @@ export function AlertsBell({ onNavigate }: { onNavigate?: () => void }) {
   async function markAll() {
     await api("/api/alerts/read", { method: "POST", body: JSON.stringify({}) });
     await mutate();
+  }
+
+  async function remove(ids: number[] | null) {
+    // Optimistic: hide right away, then confirm with the server.
+    await mutate(
+      async () => {
+        await api("/api/alerts/dismiss", { method: "POST", body: JSON.stringify(ids ? { ids } : {}) });
+        return undefined;
+      },
+      {
+        optimisticData: (cur) => {
+          const left = (cur?.alerts ?? []).filter((a) => ids !== null && !ids.includes(a.id));
+          return { alerts: left, unread: left.filter((a) => !a.read).length };
+        },
+        populateCache: false,
+        revalidate: true,
+      },
+    );
   }
 
   return (
@@ -55,11 +73,18 @@ export function AlertsBell({ onNavigate }: { onNavigate?: () => void }) {
         <DropdownMenuGroup>
           <DropdownMenuLabel className="flex items-center justify-between">
             Alerts
-            {unread > 0 && (
-              <button type="button" className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground hover:text-foreground" onClick={() => void markAll()}>
-                <CheckCheck className="size-3.5" /> Mark all read
-              </button>
-            )}
+            <span className="flex items-center gap-3">
+              {unread > 0 && (
+                <button type="button" className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground hover:text-foreground" onClick={() => void markAll()}>
+                  <CheckCheck className="size-3.5" /> Mark all read
+                </button>
+              )}
+              {(data?.alerts.length ?? 0) > 0 && (
+                <button type="button" className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground hover:text-foreground" onClick={() => void remove(null)}>
+                  <Trash2 className="size-3.5" /> Clear all
+                </button>
+              )}
+            </span>
           </DropdownMenuLabel>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
@@ -88,6 +113,19 @@ export function AlertsBell({ onNavigate }: { onNavigate?: () => void }) {
                     <span className="block text-[11px] text-muted-foreground">{ago(a.created_at)}</span>
                   </span>
                   {!a.read && <span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: "var(--chart-series)" }} aria-label="Unread" />}
+                  <button
+                    type="button"
+                    className="-mt-0.5 -mr-1 shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    aria-label={`Remove alert: ${a.title}`}
+                    title="Remove"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void remove([a.id]);
+                    }}
+                  >
+                    <X className="size-3.5" />
+                  </button>
                 </DropdownMenuItem>
               );
             })}

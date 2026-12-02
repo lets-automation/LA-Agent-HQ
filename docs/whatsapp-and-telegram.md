@@ -44,7 +44,7 @@ cloudflared.
 
 ## Follow-up sequence
 
-Set this up in **Settings → WhatsApp & follow-ups**. The default waits are 24 h, then 48 h, then 7 days.
+Set this up in **Settings → Plugins → WhatsApp**. The default waits are 24 h, then 48 h, then 7 days.
 
 - When an approved message goes out, the next follow-up is scheduled.
 - When it's due, the Sales Writer gets a task, "Follow up 2 of 3: <company>", with the conversation. It drafts the
@@ -56,7 +56,7 @@ Set this up in **Settings → WhatsApp & follow-ups**. The default waits are 24 
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token.
 2. Add `TELEGRAM_BOT_TOKEN=<token>` to `.env`, then run `docker compose up -d api`.
-3. Go to **Settings → Telegram → Connect Telegram**. Telegram opens; tap **Start**.
+3. Go to **Settings → Plugins → Telegram → Connect Telegram**. Telegram opens; tap **Start**.
 
 What the bot does:
 - **New approvals** arrive with ✅ Approve / ❌ Reject buttons.

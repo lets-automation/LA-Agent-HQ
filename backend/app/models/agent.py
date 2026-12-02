@@ -36,6 +36,8 @@ class Agent(CompanyScoped, TimestampMixin, Base):
     heartbeat_cron: Mapped[str | None] = mapped_column(String(100))
     # [{name, cron, instruction}] scheduled jobs; a due duty counts as work for the heartbeat.
     duties: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    # Standing checklist (markdown) the agent works through on every heartbeat (counts as a due duty when set).
+    heartbeat_checklist: Mapped[str] = mapped_column(Text, default="")
     monthly_budget_usd: Mapped[float] = mapped_column(Float, default=10.0)
     status: Mapped[AgentStatus] = mapped_column(Enum(AgentStatus, native_enum=False, length=20), default=AgentStatus.active)
     is_chief: Mapped[bool] = mapped_column(Boolean, default=False)

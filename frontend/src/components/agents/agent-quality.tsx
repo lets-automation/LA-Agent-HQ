@@ -1,9 +1,11 @@
 "use client";
 
+import { ConfirmButton } from "@/components/confirm-button";
 import { useState } from "react";
 import useSWR from "swr";
 import { CheckCircle2, ClipboardCheck, Loader2, Play, Plus, Trash2, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -33,7 +35,7 @@ function Score({ run }: { run: EvalRunRow }) {
 
 /** Agent → Quality: saved test tasks, run read-only and scored by a judge, with history per config version. */
 export function AgentQuality({ agentId, canEdit }: { agentId: number; canEdit: boolean }) {
-  const { data, mutate } = useSWR<EvalCaseRow[]>(`/api/agents/${agentId}/checks`, {
+  const { data, mutate, error: dataError } = useSWR<EvalCaseRow[]>(`/api/agents/${agentId}/checks`, {
     refreshInterval: (d) => (d?.some((c) => c.runs.some((r) => r.status === "running")) ? 3000 : 0),
   });
   const [adding, setAdding] = useState(false);
@@ -49,6 +51,8 @@ export function AgentQuality({ agentId, canEdit }: { agentId: number; canEdit: b
       toast.error(errText(err, "Something went wrong."));
     }
   }
+
+  if (!data && dataError) return <LoadError error={dataError} onRetry={() => void mutate()} />;
 
   if (!data) return <Skeleton className="h-40 w-full" />;
   return (
@@ -92,9 +96,9 @@ export function AgentQuality({ agentId, canEdit }: { agentId: number; canEdit: b
                         <Button size="icon-sm" variant="ghost" aria-label={`Run ${c.name}`} disabled={last?.status === "running"} onClick={() => void act(() => api(`/api/checks/${c.id}/run`, { method: "POST" }))}>
                           <Play />
                         </Button>
-                        <Button size="icon-sm" variant="ghost" aria-label={`Delete ${c.name}`} onClick={() => void act(() => api(`/api/checks/${c.id}`, { method: "DELETE" }), "Check deleted")}>
+                        <ConfirmButton size="icon-sm" variant="ghost" aria-label={`Delete ${c.name}`} title={`Delete the check “${c.name}”?`} description="Its past scores go too. This can’t be undone." onConfirm={() => act(() => api(`/api/checks/${c.id}`, { method: "DELETE" }), "Check deleted")}>
                           <Trash2 />
-                        </Button>
+                        </ConfirmButton>
                       </>
                     )}
                   </div>

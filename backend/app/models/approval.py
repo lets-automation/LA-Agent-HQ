@@ -15,6 +15,7 @@ from app.db.tenancy import CompanyScoped
 
 class ApprovalStatus(str, enum.Enum):
     pending = "pending"
+    executing = "executing"  # approved; the action is being performed right now (claimed atomically, see services.approvals)
     rejected = "rejected"
     executed = "executed"  # approved and performed successfully
     failed = "failed"  # approved but performing it failed

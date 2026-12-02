@@ -3,6 +3,7 @@
 # Also writes /data/files/.backup-status.json for the health dashboard.
 # Manual run:  docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backup bash /scripts/backup.sh
 set -uo pipefail
+umask 077  # dumps hold all company data: owner-only on the host
 
 KEEP_DAYS="${BACKUP_KEEP_DAYS:-14}"
 DIR=/backups

@@ -13,6 +13,7 @@ combined answer from the Chief, posted back into the chat.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -26,10 +27,26 @@ from app.services.agents import notify
 
 log = logging.getLogger(__name__)
 
+_review_locks: dict[int, asyncio.Lock] = {}
 FINISHED = (TaskStatus.review, TaskStatus.done)
 ACTIVE = (TaskStatus.todo, TaskStatus.in_progress)
 MAX_STEPS = 12
 RESULT_IN_BRIEF = 4000
+MAX_REVIEW_ROUNDS = 2  # a step is sent back at most this many times; then it's accepted with the Chief's notes
+REVIEW_SYSTEM = (
+    "You are the Chief of an AI agency reviewing one step of a team mission before teammates build on it. Judge only "
+    "whether the RESULT does what the STEP asked, well enough for the mission (complete, specific, usable, no invented "
+    'facts). Reply with JSON only: {"ok": true|false, "feedback": "<if not ok: 1-3 concrete fixes; if ok: one line>"}.'
+)
+
+
+def finished_states(mission: Mission) -> tuple[TaskStatus, ...]:
+    """With the review gate, only reviewed (done) steps count as finished."""
+    return (TaskStatus.done,) if mission.review_gate else FINISHED
+
+
+def active_states(mission: Mission) -> tuple[TaskStatus, ...]:
+    return (*ACTIVE, TaskStatus.review) if mission.review_gate else ACTIVE
 
 
 class MissionError(ValueError):
@@ -41,7 +58,7 @@ async def _agent_named(db: AsyncSession, name: str) -> Agent | None:
 
 
 async def start(db: AsyncSession, *, lead: Agent, title: str, brief: str, steps: list[dict[str, Any]],
-                conversation_id: int | None, created_by: str) -> tuple[Mission, list[Task]]:  # fmt: skip
+                conversation_id: int | None, created_by: str, review_gate: bool = True) -> tuple[Mission, list[Task]]:  # fmt: skip
     """Create the mission and its steps; start the ones that can start now. Caller commits with commit_and_wake."""
     if not 1 <= len(steps) <= MAX_STEPS:
         raise MissionError(f"A mission needs 1 to {MAX_STEPS} steps.")
@@ -67,7 +84,7 @@ async def start(db: AsyncSession, *, lead: Agent, title: str, brief: str, steps:
         resolved.append((agent, hire))
 
     mission = Mission(title=title.strip()[:200], brief=brief.strip(), status="running", lead_agent_id=lead.id,
-                      conversation_id=conversation_id, created_by=created_by)  # fmt: skip
+                      conversation_id=conversation_id, created_by=created_by, review_gate=review_gate, reviews={})  # fmt: skip
     db.add(mission)
     await db.flush()
     created: list[Task] = []
@@ -100,9 +117,10 @@ async def advance(db: AsyncSession, mission_id: int) -> str:
         return mission.status if mission else "missing"
     steps = list((await db.execute(select(Task).where(Task.mission_id == mission_id).order_by(Task.id))).scalars())
     status = {t.id: t.status for t in steps}
+    finished, active = finished_states(mission), active_states(mission)
     for t in steps:
         if (t.status == TaskStatus.backlog and t.assignee_agent_id and not t.waiting_hire_id
-                and all(status.get(d) in FINISHED for d in t.depends_on or [])):  # fmt: skip
+                and all(status.get(d) in finished for d in t.depends_on or [])):  # fmt: skip
             await _start_step(db, t)
             status[t.id] = TaskStatus.todo
     by_id = {t.id: t for t in steps}
@@ -121,7 +139,7 @@ async def advance(db: AsyncSession, mission_id: int) -> str:
                     doomed[t.id] = any(d in by_id and is_doomed(by_id[d]) for d in t.depends_on or [])
         return doomed[t.id]
 
-    can_progress = any(status[t.id] in ACTIVE or (status[t.id] == TaskStatus.backlog and not is_doomed(t)) for t in steps)
+    can_progress = any(status[t.id] in active or (status[t.id] == TaskStatus.backlog and not is_doomed(t)) for t in steps)
     if not can_progress:
         mission.status = "synthesizing"
         db.info.setdefault("missions", set()).add(mission.id)  # commit_and_wake queues the Chief's combine run
@@ -129,9 +147,78 @@ async def advance(db: AsyncSession, mission_id: int) -> str:
 
 
 async def on_step_status(db: AsyncSession, task: Task) -> None:
-    """Called by tasks.set_status for mission steps."""
-    if task.mission_id:
-        await advance(db, task.mission_id)
+    """Called by tasks.set_status for mission steps. A delivered step (review) goes to the Chief's review first
+    when the mission has the review gate (after commit: `commit_and_wake` spawns `review_step`)."""
+    if not task.mission_id:
+        return
+    mission = await db.get(Mission, task.mission_id)
+    if mission is not None and mission.review_gate and mission.status == "running" and task.status == TaskStatus.review:
+        db.info.setdefault("mission_reviews", set()).add(task.id)
+        return
+    await advance(db, task.mission_id)
+
+
+def _verdict(text: str) -> tuple[bool, str]:
+    import json
+    import re
+
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    try:
+        data = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        data = {}
+    if "ok" not in data:  # unreadable verdict: don't stall the mission on the reviewer
+        return True, "Accepted (the review couldn't be read)."
+    return bool(data.get("ok")), str(data.get("feedback") or "").strip()[:1500]
+
+
+async def review_step(task_id: int) -> None:
+    """The Chief's review of one delivered step: accept (done → next steps start) or send it back with fixes."""
+    from app.config import get_settings
+    from app.db import tenancy
+    from app.db.session import sessionmaker
+    from app.llm import gateway
+    from app.runtime.queue import commit_and_wake
+
+    async with sessionmaker()() as db:
+        task = await db.get(Task, task_id, execution_options={"all_companies": True})
+        if task is None or not task.mission_id or task.status != TaskStatus.review:
+            return
+        tenancy.set_company(task.company_id)
+        mission = await db.get(Mission, task.mission_id)
+        if mission is None or mission.status != "running":
+            return
+        lead_id = mission.lead_agent_id
+        prompt = (f"MISSION: {mission.title}\nTHE BOARD ASKED: {mission.brief[:3000]}\n\nSTEP: {task.title}\n{task.description[:3000]}\n\n"
+                  f"RESULT:\n{(task.result_summary or '(empty)')[:8000]}")  # fmt: skip
+        attempts = int(((mission.reviews or {}).get(str(task.id)) or {}).get("attempts", 0))
+    try:
+        text, _ = await gateway.complete(model=get_settings().model_worker, system=REVIEW_SYSTEM, prompt=prompt, max_tokens=600,
+                                         effort="low", meta=gateway.CallMeta(agent_id=lead_id, task_id=task_id, purpose="mission_review"))  # fmt: skip
+        ok, feedback = _verdict(text)
+    except gateway.LLMError as exc:
+        ok, feedback = True, f"Accepted without review ({exc})."
+    lock = _review_locks.setdefault(lead_id or 0, asyncio.Lock())
+    async with lock, sessionmaker()() as db:  # concurrent reviews of one mission must not overwrite each other's `reviews`
+        task = await db.get(Task, task_id)
+        mission = await db.get(Mission, task.mission_id) if task else None
+        if task is None or mission is None or task.status != TaskStatus.review or mission.status != "running":
+            return
+        reviews = dict(mission.reviews or {})
+        if not ok and attempts < MAX_REVIEW_ROUNDS:
+            reviews[str(task.id)] = {"attempts": attempts + 1, "last": feedback}
+            mission.reviews = reviews
+            await task_svc.add_comment(db, task, author_type="agent", author_id=lead_id or 0,
+                                       body=f"Review (round {attempts + 1}): not ready yet. {feedback}")  # fmt: skip
+            task.status = TaskStatus.todo
+            await notify(db, task.assignee_agent_id, InboxKind.task_assigned,  # type: ignore[arg-type]
+                         f"The Chief sent task #{task.id} \"{task.title}\" back: {feedback}", ref_id=task.id)  # fmt: skip
+        else:
+            note = feedback if ok else f"Accepted after {attempts} round(s) of fixes; still open: {feedback}"
+            reviews[str(task.id)] = {"attempts": attempts, "last": note, "ok": ok}
+            mission.reviews = reviews
+            await task_svc.set_status(db, task, TaskStatus.done, actor_agent_id=lead_id)
+        await commit_and_wake(db)
 
 
 async def on_hire_decided(db: AsyncSession, hire: HireRequest, agent: Agent | None) -> None:
@@ -211,13 +298,17 @@ async def mission_out(db: AsyncSession, mission: Mission) -> dict[str, Any]:
         state = t.status.value
         if t.status == TaskStatus.backlog:
             state = "waiting_hire" if t.waiting_hire_id else "waiting"
+        elif t.status == TaskStatus.review and mission.review_gate:
+            state = "reviewing"
+        elif t.status == TaskStatus.todo and (mission.reviews or {}).get(str(t.id), {}).get("attempts"):
+            state = "fixing"
         out_steps.append({"n": n, "task_id": t.id, "title": t.title.split("] ", 1)[-1], "state": state,
                           "agent": {"id": a.id, "name": a.name, "avatar": a.avatar} if a else None,
                           "depends_on": [index[d] for d in t.depends_on or [] if d in index], "waiting_hire_id": t.waiting_hire_id,
-                          "result": (t.result_summary or "")[:600]})  # fmt: skip
-    done = sum(1 for s in steps if s.status in FINISHED)
+                          "result": (t.result_summary or "")[:600], "review": (mission.reviews or {}).get(str(t.id))})  # fmt: skip
+    done = sum(1 for s in steps if s.status in finished_states(mission))
     return {"id": mission.id, "title": mission.title, "brief": mission.brief, "status": mission.status, "conversation_id": mission.conversation_id,
             "lead": {"id": lead.id, "name": lead.name, "avatar": lead.avatar} if lead else None, "final_output": mission.final_output,
-            "progress": {"done": done, "total": len(steps)}, "steps": out_steps,
+            "progress": {"done": done, "total": len(steps)}, "steps": out_steps, "review_gate": mission.review_gate,
             "created_at": mission.created_at.isoformat() if mission.created_at else None,
             "finished_at": mission.finished_at.isoformat() if mission.finished_at else None}  # fmt: skip

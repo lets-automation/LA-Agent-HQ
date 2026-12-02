@@ -41,3 +41,5 @@ class Alert(CompanyScoped, TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text, default="")
     link: Mapped[str | None] = mapped_column(String(300))
     read_at: Mapped[datetime | None] = mapped_column(AwareDateTime())
+    # Removed from the bell by a person. The row stays so the dedupe key keeps the same alert from coming back.
+    dismissed_at: Mapped[datetime | None] = mapped_column(AwareDateTime())

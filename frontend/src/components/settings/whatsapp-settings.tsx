@@ -4,6 +4,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { CheckCircle2, Loader2, MinusCircle } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { selectClass } from "@/components/agents/agent-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -111,7 +112,8 @@ function Form({ data, onSaved }: { data: FollowupSettings; onSaved: () => void }
 
 /** Settings → WhatsApp: what's connected (set in .env) and the follow-up sequence. */
 export function WhatsAppSettings() {
-  const { data, mutate } = useSWR<FollowupSettings>("/api/leads/followups");
+  const { data, mutate, error: dataError } = useSWR<FollowupSettings>("/api/leads/followups");
+  if (!data && dataError) return <LoadError error={dataError} onRetry={() => void mutate()} />;
   if (!data) return <Skeleton className="h-48 w-full" />;
   const i = data.inbound;
   const origin = typeof window !== "undefined" ? window.location.origin : "";

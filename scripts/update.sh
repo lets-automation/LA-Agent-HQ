@@ -20,6 +20,8 @@ git pull --ff-only
 
 echo "3/4 Rebuilding and restarting…"
 export APP_VERSION="$(git rev-parse --short HEAD)"
+# Security patches for Postgres, Redis and Caddy (same major version tags; our own images are rebuilt below).
+$COMPOSE pull --ignore-buildable --quiet postgres redis caddy backup || echo "(couldn't pull base images; continuing with the ones we have)"
 $COMPOSE up -d --build
 
 echo "4/4 Health check…"

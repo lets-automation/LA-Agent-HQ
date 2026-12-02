@@ -1,17 +1,18 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
 import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
-import { ArrowLeft, Inbox, ListTodo, MessageSquarePlus, Pause, Pencil, Play, UserMinus, Zap, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Inbox, MessageSquarePlus, Pause, Pencil, Play, UserMinus, Zap } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { AgentForm } from "@/components/agents/agent-form";
 import { AgentStatusBadge } from "@/components/agents/agent-status";
 import { Meter } from "@/components/budget/meter";
 import { MemoryNotes } from "@/components/knowledge/memory-notes";
 import { RunList } from "@/components/runs/run-list";
-import { StatusPill } from "@/components/tasks/pills";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,25 +32,19 @@ import { useAgents, useToolCatalog } from "@/hooks/use-agents";
 import { useChats } from "@/hooks/use-chats";
 import { AgentHistory } from "@/components/agents/agent-history";
 import { AgentQuality } from "@/components/agents/agent-quality";
+import { AgentWork } from "@/components/agents/agent-work";
+import { HeartbeatChecklist } from "@/components/agents/heartbeat-checklist";
 import { useMe } from "@/hooks/use-me";
 import { api, ApiError } from "@/lib/api";
 import { describeCron } from "@/lib/cron";
 import { ago, usd } from "@/lib/format";
-import type { Agent, AgentSpec, Conversation, RunRow, TaskRow } from "@/lib/types";
-
-function Soon({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
-  return (
-    <div className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center">
-      <Icon className="size-6 text-muted-foreground" />
-      <p className="mt-3 max-w-sm text-sm text-muted-foreground">{text}</p>
-    </div>
-  );
-}
+import type { Agent, AgentSpec, Conversation, RunRow } from "@/lib/types";
 
 type InboxRow = { id: number; kind: string; body: string; ref_id: number | null; read: boolean; created_at: string | null };
 
 function AgentInbox({ agentId }: { agentId: number }) {
-  const { data: items } = useSWR<InboxRow[]>(`/api/agents/${agentId}/inbox`, { refreshInterval: 15_000 });
+  const { data: items, error: itemsError, mutate: itemsReload } = useSWR<InboxRow[]>(`/api/agents/${agentId}/inbox`, { refreshInterval: 15_000 });
+  if (!items && itemsError) return <LoadError error={itemsError} onRetry={() => void itemsReload()} />;
   if (!items) return <Skeleton className="h-20 w-full rounded-xl" />;
   if (items.length === 0) return <p className="text-sm text-muted-foreground">Inbox is empty.</p>;
   return (
@@ -73,35 +68,17 @@ function AgentInbox({ agentId }: { agentId: number }) {
   );
 }
 
-function AgentTasks({ agentId }: { agentId: number }) {
-  const { data: tasks } = useSWR<TaskRow[]>(`/api/tasks?assignee_id=${agentId}`, { refreshInterval: 15_000 });
-  if (!tasks) return <Skeleton className="h-32 w-full rounded-xl" />;
-  if (tasks.length === 0) return <Soon icon={ListTodo} text="No tasks assigned yet." />;
-  return (
-    <ul className="divide-y rounded-xl border">
-      {tasks.map((t) => (
-        <li key={t.id}>
-          <Link href={`/tasks/${t.id}`} className="flex items-center gap-3 p-3 text-sm hover:bg-muted/40">
-            <span className="min-w-0 flex-1 truncate font-medium">{t.title}</span>
-            <span className="hidden text-xs text-muted-foreground sm:inline">{ago(t.updated_at)}</span>
-            <StatusPill status={t.status} />
-          </Link>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 export default function AgentProfilePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const me = useMe();
   const isAdmin = me.role === "admin";
   const { data: agent, error, mutate } = useSWR<Agent>(`/api/agents/${id}`);
+  usePageTitle(agent?.name ?? "Agent");
   const { mutate: refreshList } = useAgents();
   const { data: catalog } = useToolCatalog();
   const { data: chats, mutate: refreshChats } = useChats();
-  const { data: runs } = useSWR<RunRow[]>(`/api/runs?agent_id=${id}&limit=50`, { refreshInterval: 10_000 });
+  const { data: runs, error: runsError, mutate: runsReload } = useSWR<RunRow[]>(`/api/runs?agent_id=${id}&limit=50`, { refreshInterval: 10_000 });
   const [editing, setEditing] = useState(false);
   const [retiring, setRetiring] = useState(false);
   const [prompt, setPrompt] = useState<string | null>(null);
@@ -215,7 +192,7 @@ export default function AgentProfilePage() {
           <TabsTrigger value="instructions">Instructions</TabsTrigger>
           <TabsTrigger value="tools">Tools</TabsTrigger>
           <TabsTrigger value="memory">Memory</TabsTrigger>
-          <TabsTrigger value="tasks">Tasks</TabsTrigger>
+          <TabsTrigger value="work">Work &amp; progress</TabsTrigger>
           <TabsTrigger value="runs">Runs</TabsTrigger>
           <TabsTrigger value="quality">Quality</TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
@@ -311,6 +288,13 @@ export default function AgentProfilePage() {
               </Button>
             </div>
           )}
+          <HeartbeatChecklist
+            key={agent.heartbeat_checklist ?? ""}
+            value={agent.heartbeat_checklist ?? ""}
+            cron={agent.heartbeat_cron}
+            canEdit={isAdmin}
+            onSave={(checklist) => patch({ heartbeat_checklist: checklist }, checklist ? "Checklist saved." : "Checklist removed.")}
+          />
         </TabsContent>
 
         <TabsContent value="tools" className="mt-4">
@@ -352,11 +336,11 @@ export default function AgentProfilePage() {
             emptyText={`No notes yet. ${agent.name} saves facts and preferences here, and gets a short "lessons learned" note after each finished task.`}
           />
         </TabsContent>
-        <TabsContent value="tasks" className="mt-4">
-          <AgentTasks agentId={agent.id} />
+        <TabsContent value="work" className="mt-4">
+          <AgentWork agentId={agent.id} agentName={agent.name} />
         </TabsContent>
         <TabsContent value="runs" className="mt-4">
-          <RunList runs={runs} />
+          <RunList runs={runs} error={runsError} onRetry={() => void runsReload()} />
         </TabsContent>
         <TabsContent value="quality" className="mt-4">
           <AgentQuality agentId={agent.id} canEdit={isAdmin} />

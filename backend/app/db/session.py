@@ -25,11 +25,23 @@ def _sqlite_like_postgres(engine: AsyncEngine) -> None:
             cur.close()
 
 
+def _engine_options(url: str) -> dict[str, object]:
+    """Explicit pool size, and on Postgres server-side timeouts so a stuck query or a forgotten open transaction
+    can't hold rows or connections forever."""
+    opts: dict[str, object] = {"pool_pre_ping": True}
+    if url.startswith("postgresql"):
+        s = get_settings()
+        opts |= {"pool_size": s.db_pool_size, "max_overflow": s.db_max_overflow, "pool_timeout": 10, "pool_recycle": 1800,
+                 "connect_args": {"server_settings": {"statement_timeout": str(s.db_statement_timeout_ms),
+                                                      "idle_in_transaction_session_timeout": "300000"}}}  # fmt: skip
+    return opts
+
+
 def get_engine() -> AsyncEngine:
     """Process-wide async engine (created on first use)."""
     global _engine, _sessionmaker
     if _engine is None:
-        _engine = create_async_engine(get_settings().database_url, pool_pre_ping=True)
+        _engine = create_async_engine(get_settings().database_url, **_engine_options(get_settings().database_url))
         _sqlite_like_postgres(_engine)
         _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     return _engine

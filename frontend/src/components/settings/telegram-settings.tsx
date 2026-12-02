@@ -4,14 +4,15 @@ import { useState } from "react";
 import useSWR from "swr";
 import { CheckCircle2, ExternalLink, Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError } from "@/lib/api";
 import type { TelegramStatus } from "@/lib/types";
 
-/** Settings → Telegram: approvals with buttons, alerts and reports on your phone, and chat with the Chief. */
+/** Settings → Plugins → Telegram: approvals with buttons, alerts and reports on your phone, and chat with the Chief. */
 export function TelegramSettings() {
-  const { data, mutate } = useSWR<TelegramStatus>("/api/telegram", { refreshInterval: (d) => (d && !d.linked && d.configured ? 5000 : 0) });
+  const { data, mutate, error: dataError } = useSWR<TelegramStatus>("/api/telegram", { refreshInterval: (d) => (d && !d.linked && d.configured ? 5000 : 0) });
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -27,6 +28,8 @@ export function TelegramSettings() {
       setBusy(false);
     }
   }
+
+  if (!data && dataError) return <LoadError error={dataError} onRetry={() => void mutate()} />;
 
   if (!data) return <Skeleton className="h-24 w-full" />;
   if (!data.configured)

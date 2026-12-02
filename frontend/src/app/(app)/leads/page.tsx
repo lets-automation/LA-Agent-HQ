@@ -1,5 +1,7 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
+import { ConfirmButton } from "@/components/confirm-button";
 import { useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { Download, ExternalLink, MessagesSquare, Pencil, Plus, Trash2, Upload } from "lucide-react";
@@ -53,6 +55,7 @@ function ScoreBadge({ score }: { score: number | null }) {
 }
 
 export default function LeadsPage() {
+  usePageTitle("Leads");
   const me = useMe();
   const [status, setStatus] = useState<LeadStatus | "">("");
   const [q, setQ] = useState("");
@@ -291,9 +294,9 @@ export default function LeadsPage() {
                       <Pencil />
                     </Button>
                     {me.role === "admin" && (
-                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${lead.company}`} onClick={() => void remove(lead)}>
+                      <ConfirmButton variant="ghost" size="icon-sm" aria-label={`Delete ${lead.company}`} title={`Delete the lead ${lead.company}?`} description="Its message history goes too. This can’t be undone." onConfirm={() => remove(lead)}>
                         <Trash2 />
-                      </Button>
+                      </ConfirmButton>
                     )}
                   </TableCell>
                 </TableRow>

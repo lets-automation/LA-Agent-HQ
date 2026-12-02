@@ -1,9 +1,11 @@
 "use client";
 
+import { ConfirmButton } from "@/components/confirm-button";
 import { useState } from "react";
 import useSWR from "swr";
-import { Bot, GraduationCap, Pencil, Plus, Trash2, User } from "lucide-react";
+import { Bot, GraduationCap, MessageSquareWarning, NotebookPen, Pencil, Plus, Trash2, User, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -20,23 +22,26 @@ export type MemoryNote = {
   agent_id: number | null;
   key: string;
   content: string;
-  source: "human" | "agent" | "lesson";
+  source: "human" | "agent" | "lesson" | "feedback" | string;
   task_id: number | null;
   updated_at: string | null;
 };
 
-const SOURCE = {
+const SOURCE: Record<string, { icon: LucideIcon; label: string }> = {
   human: { icon: User, label: "Board" },
   agent: { icon: Bot, label: "Agent" },
   lesson: { icon: GraduationCap, label: "Lesson learned" },
+  feedback: { icon: MessageSquareWarning, label: "From your feedback" },
 };
+// Any future source still renders instead of crashing the page.
+const OTHER = { icon: NotebookPen, label: "Note" };
 
 /** Editable list of memory notes: company-wide (`agentId` omitted) or one agent's. */
 export function MemoryNotes({ agentId, emptyText }: { agentId?: number; emptyText: string }) {
   const me = useMe();
   const isAdmin = me.role === "admin";
   const key = agentId ? `/api/memory?scope=agent&agent_id=${agentId}` : "/api/memory?scope=company";
-  const { data: notes, mutate } = useSWR<MemoryNote[]>(key);
+  const { data: notes, mutate, error: notesError } = useSWR<MemoryNote[]>(key);
   const [editing, setEditing] = useState<MemoryNote | "new" | null>(null);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -82,14 +87,16 @@ export function MemoryNotes({ agentId, emptyText }: { agentId?: number; emptyTex
           </Button>
         </div>
       )}
-      {!notes ? (
+      {!notes && notesError ? (
+        <LoadError error={notesError} onRetry={() => void mutate()} />
+        ) : !notes ? (
         <Skeleton className="h-24 w-full rounded-xl" />
       ) : notes.length === 0 ? (
         <p className="rounded-2xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">{emptyText}</p>
       ) : (
         <ul className="divide-y rounded-2xl border" aria-label="Memory notes">
           {notes.map((n) => {
-            const src = SOURCE[n.source];
+            const src = SOURCE[n.source] ?? OTHER;
             const Icon = src.icon;
             return (
               <li key={n.id} className="group flex items-start gap-3 p-3 text-sm">
@@ -102,13 +109,13 @@ export function MemoryNotes({ agentId, emptyText }: { agentId?: number; emptyTex
                   </p>
                 </div>
                 {isAdmin && (
-                  <div className="flex shrink-0 gap-0.5 md:opacity-0 md:group-hover:opacity-100">
+                  <div className="flex shrink-0 gap-0.5 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                     <Button variant="ghost" size="icon-sm" aria-label={`Edit ${n.key}`} onClick={() => open(n)}>
                       <Pencil />
                     </Button>
-                    <Button variant="ghost" size="icon-sm" aria-label={`Delete ${n.key}`} onClick={() => void remove(n)}>
+                    <ConfirmButton variant="ghost" size="icon-sm" aria-label={`Delete ${n.key}`} title="Delete this memory note?" description="The agent forgets it from its next run on. This can’t be undone." onConfirm={() => remove(n)}>
                       <Trash2 />
-                    </Button>
+                    </ConfirmButton>
                   </div>
                 )}
               </li>

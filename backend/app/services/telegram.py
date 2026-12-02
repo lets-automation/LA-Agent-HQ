@@ -2,7 +2,7 @@
 
 Runs in the API process (long polling, so no public URL is needed): `run_forever()` polls getUpdates, and
 `notify_forever()` forwards events (approval_created, alert, board_post) to every linked admin.
-Linking: Settings → Telegram gives a t.me deep link with a signed one-hour code; /start <code> links the chat.
+Linking: Settings → Plugins → Telegram gives a t.me deep link with a signed one-hour code; /start <code> links the chat.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.db.base import utcnow
 from app.db.session import sessionmaker
-from app.models import Agent, Approval, ApprovalStatus, Conversation, Message, Role, TelegramLink, User
+from app.models import Agent, AgentStatus, Approval, ApprovalStatus, Conversation, Message, Role, TelegramLink, User
 from app.runtime import events
 
 log = logging.getLogger(__name__)
@@ -36,7 +36,8 @@ HELP = (
     "• Just type to chat with the Chief.\n"
     "• /approvals: pending actions with Approve / Reject buttons\n"
     "• /brief: today's company report\n"
-    "• /new: start a fresh chat with the Chief\n"
+    "• /new: start a fresh chat\n"
+    "• /agents and /agent <name>: talk to another agent (voice notes work too)\n"
     "• /stop: disconnect this Telegram chat\n\n"
     "You'll also get new approvals, budget and plan-limit alerts, and agent reports here."
 )
@@ -209,7 +210,7 @@ async def _link_for_chat(chat_id: int) -> tuple[TelegramLink, User] | None:
 async def _start(chat_id: int, username: str | None, code: str) -> str:
     user_id = check_code(code)
     if user_id is None:
-        return "That link has expired or isn't valid. Open Settings → Telegram in LA Agent HQ and tap Connect again."
+        return "That link has expired or isn't valid. Open Settings → Plugins → Telegram in LA Agent HQ and tap Connect again."
     async with sessionmaker()() as db:
         user = await db.get(User, user_id)
         if user is None or not user.active or user.role != Role.admin:
@@ -273,17 +274,19 @@ async def _decide(chat_id: int, callback_id: str, data: str, message: dict[str, 
 
 
 async def _chief_chat(chat_id: int, user: User, link: TelegramLink, text: str, *, fresh: bool = False) -> None:
-    """Send the message to the Chief (same as the web chat) and reply with the answer."""
+    """Send the message to the Chief, or to the agent picked with /agent (same as the web chat), and reply."""
     from app.runtime.chat import start_turn
 
     async with sessionmaker()() as db:
-        chief = (await db.execute(select(Agent).where(Agent.is_chief.is_(True)))).scalars().first()
+        chief = await db.get(Agent, link.agent_id) if link.agent_id else None
+        if chief is None or chief.status.value != "active":
+            chief = (await db.execute(select(Agent).where(Agent.is_chief.is_(True)))).scalars().first()
         if chief is None:
             await send(chat_id, "There's no Chief agent yet.")
             return
         conv = await db.get(Conversation, link.conversation_id) if link.conversation_id and not fresh else None
-        if conv is None or conv.user_id != user.id:
-            conv = Conversation(user_id=user.id, agent_id=chief.id, title="Telegram chat")
+        if conv is None or conv.user_id != user.id or conv.agent_id != chief.id:
+            conv = Conversation(user_id=user.id, agent_id=chief.id, title="Telegram chat" if chief.is_chief else f"Telegram chat with {chief.name}")
             db.add(conv)
             await db.flush()
             row = await db.get(TelegramLink, link.id)
@@ -320,6 +323,44 @@ async def _chief_chat(chat_id: int, user: User, link: TelegramLink, text: str, *
     await send(chat_id, answer)  # approvals it filed arrive as their own messages with buttons (approval_created)
 
 
+async def download_file(file_id: str) -> bytes:
+    """A Telegram file (e.g. a voice note) by id. Raises TelegramError."""
+    if not file_id:
+        raise TelegramError("That message had no file.")
+    info = await call("getFile", file_id=file_id)
+    path = (info or {}).get("file_path")
+    if not path:
+        raise TelegramError("Telegram didn't give the file.")
+    try:
+        r = await _http().get(f"{API}/file/bot{get_settings().telegram_bot_token}/{path}")
+    except httpx.HTTPError as exc:
+        raise TelegramError(f"Couldn't download the file ({exc.__class__.__name__}).") from exc
+    if r.status_code >= 300 or len(r.content) > 20_000_000:
+        raise TelegramError("Couldn't download the voice note.")
+    return r.content
+
+
+async def _voice_note(update: dict[str, Any], chat_id: int, file_id: str) -> None:
+    """Transcribe a voice note, echo it, then handle it exactly like a typed message."""
+    from app.services import voice as voice_svc
+
+    try:
+        await call("sendChatAction", chat_id=chat_id, action="typing")
+        text, _lang = await voice_svc.transcribe(await download_file(file_id), suffix=".ogg")
+    except (voice_svc.VoiceError, TelegramError) as exc:
+        await send(chat_id, str(exc))
+        return
+    except Exception:  # noqa: BLE001
+        log.exception("voice note failed")
+        await send(chat_id, "Sorry, I couldn't process that voice note. Please type it instead.")
+        return
+    await send(chat_id, f"🎙️ I heard: {text}")
+    msg = dict(update.get("message") or {})
+    msg.pop("voice", None)
+    msg.pop("audio", None)
+    await handle_update({**update, "message": {**msg, "text": text}})
+
+
 async def handle_update(update: dict[str, Any]) -> None:
     from app.db import tenancy
 
@@ -332,17 +373,26 @@ async def handle_update(update: dict[str, Any]) -> None:
     msg = update.get("message") or {}
     chat = msg.get("chat") or {}
     text = str(msg.get("text") or "").strip()
-    if chat.get("type") != "private" or not text:
+    voice = msg.get("voice") or msg.get("audio")
+    if chat.get("type") != "private" or not (text or voice):
         return
     chat_id = int(chat["id"])
+    if voice and not text:  # a voice note: transcribe in the background (polling keeps going), then treat it as text
+        if await _link_for_chat(chat_id) is None:
+            await send(chat_id, "This chat isn't connected. Open Settings → Plugins → Telegram in LA Agent HQ and tap Connect.")
+            return
+        task = asyncio.create_task(_voice_note(update, chat_id, str(voice.get("file_id") or "")))
+        _chat_tasks.add(task)
+        task.add_done_callback(_chat_tasks.discard)
+        return
     if text.startswith("/start"):
         code = text.partition(" ")[2]
         await send(chat_id, await _start(chat_id, (msg.get("from") or {}).get("username"), code) if code else
-                   "Open Settings → Telegram in LA Agent HQ and tap Connect to link this chat.")  # fmt: skip
+                   "Open Settings → Plugins → Telegram in LA Agent HQ and tap Connect to link this chat.")  # fmt: skip
         return
     pair = await _link_for_chat(chat_id)
     if pair is None:
-        await send(chat_id, "This chat isn't connected. Open Settings → Telegram in LA Agent HQ and tap Connect.")
+        await send(chat_id, "This chat isn't connected. Open Settings → Plugins → Telegram in LA Agent HQ and tap Connect.")
         return
     link, user = pair
     command = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
@@ -361,8 +411,24 @@ async def handle_update(update: dict[str, Any]) -> None:
                 await db.delete(row)
                 await db.commit()
         await send(chat_id, "Disconnected. You won't get messages here any more.")
+    elif command == "/agents":
+        async with sessionmaker()() as db:
+            agents = (await db.execute(select(Agent).where(Agent.status == AgentStatus.active).order_by(Agent.is_chief.desc(), Agent.name))).scalars()
+            listing = "\n".join(f"• {a.name}: {a.title or 'agent'}" for a in agents)
+        await send(chat_id, f"{listing}\n\n/agent <name> to talk to one (/agent Chief to go back).")
+    elif command == "/agent":
+        name = text.partition(" ")[2].strip()
+        async with sessionmaker()() as db:
+            agent = (await db.execute(select(Agent).where(Agent.name.ilike(name)))).scalars().first() if name else None
+            row = await db.get(TelegramLink, link.id)
+            if agent is None or row is None:
+                await send(chat_id, f"No agent called {name!r}. Try /agents.")
+                return
+            row.agent_id, row.conversation_id = (None if agent.is_chief else agent.id), None
+            await db.commit()
+        await send(chat_id, f"You're now talking to {agent.name}.")
     elif command == "/new":
-        await send(chat_id, "OK, your next message starts a fresh chat with the Chief.")
+        await send(chat_id, "OK, your next message starts a fresh chat.")
         async with sessionmaker()() as db:
             row = await db.get(TelegramLink, link.id)
             if row is not None:

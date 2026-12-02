@@ -1,13 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
 import { selectClass } from "@/components/agents/agent-form";
+import { TodayHome } from "@/components/today/today-home";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAgents } from "@/hooks/use-agents";
 import { useChats } from "@/hooks/use-chats";
+import { usePageTitle } from "@/hooks/use-page-title";
+import { useProjects } from "@/hooks/use-projects";
 import { useMe } from "@/hooks/use-me";
 import { api, ApiError, streamPost, type UploadedFile } from "@/lib/api";
 import type { ChatEvent, ChatMessage, Conversation } from "@/lib/types";
@@ -58,7 +62,10 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { data: agents } = useAgents();
-  const [pickedAgent, setPickedAgent] = useState<number | null>(Number(searchParams.get("agent")) || null);
+  const { data: projects } = useProjects();
+  const projectParam = Number(searchParams.get("project")) || null;
+  const agentParam = Number(searchParams.get("agent")) || null;
+  const [pickedAgent, setPickedAgent] = useState<number | null>(agentParam);
   const [convId, setConvId] = useState<number | undefined>(conversationId);
   const abortRef = useRef<AbortController | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -70,7 +77,7 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
   const serverBusy = !streaming && messages.some((m) => m.status === "streaming");
   const { data, error, isLoading } = useSWR<ConversationDetail>(convId ? `/api/conversations/${convId}` : null, {
     // Agents post reports/questions into chats in the background; poll gently to show them.
-    refreshInterval: serverBusy ? 2000 : streaming ? 0 : 10_000,
+    refreshInterval: serverBusy ? 2000 : streaming ? 0 : 10_000, // reports from agents show up within ~10 s
     revalidateOnFocus: false,
   });
 
@@ -101,7 +108,10 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
-  const picked = agents?.find((a) => a.id === pickedAgent) ?? agents?.find((a) => a.is_chief);
+  // The chat's project: from the conversation, or the ?project= a new chat starts in.
+  const project = projects?.find((p) => p.id === (data?.conversation.project_id ?? (convId ? null : projectParam)));
+  usePageTitle(data?.conversation.title ?? (convId ? "Chat" : "New chat"));
+  const picked = agents?.find((a) => a.id === (pickedAgent ?? (convId ? null : project?.default_agent_id))) ?? agents?.find((a) => a.is_chief);
   const agentAvatar = data?.conversation.agent_avatar ?? picked?.avatar ?? "🧭";
   const agentName = data?.conversation.agent_name ?? picked?.name ?? "Chief";
 
@@ -118,7 +128,8 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
           (ev) => {
             if (ev.type === "title") void refreshChats();
             else setMessages((prev) => applyEvent(prev, ev));
-            if (ev.type === "card") void mutate("/api/approvals/summary");
+            // A card means something now waits on the Board (approval, hire, question): refresh the badge and Today.
+            if (ev.type === "card") void Promise.all([mutate("/api/approvals/summary"), mutate("/api/today")]);
           },
           controller.signal,
         );
@@ -132,12 +143,25 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
           setStreaming(false);
         }
         void refreshChats();
+        void mutate("/api/today"); // the reply is done: Today's "working now" / "delivered" changed
       }
     },
     [mutate, refreshChats],
   );
 
+  // One send at a time: a second tap on a suggestion (or Enter twice) must not start a second turn.
+  const sendingRef = useRef(false);
   async function send(content: string, files: UploadedFile[]) {
+    if (sendingRef.current || streaming) return;
+    sendingRef.current = true;
+    try {
+      await sendNow(content, files);
+    } finally {
+      sendingRef.current = false;
+    }
+  }
+
+  async function sendNow(content: string, files: UploadedFile[]) {
     let id = convId;
     const optimistic: ChatMessage = {
       id: -Date.now(),
@@ -154,7 +178,8 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
     setMessages((prev) => [...prev, optimistic]);
     if (!id) {
       try {
-        const conv = await api<Conversation>("/api/conversations", { method: "POST", body: JSON.stringify({ agent_id: pickedAgent }) });
+        const conv = await api<Conversation>("/api/conversations", { method: "POST", body: JSON.stringify({ agent_id: pickedAgent, project_id: projectParam }) });
+        if (projectParam) void mutate("/api/projects");
         id = conv.id;
         setConvId(id);
         window.history.replaceState(null, "", `/c/${id}`);
@@ -185,36 +210,51 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
   const busy = streaming || serverBusy;
 
   if (empty) {
+    const ask = (
+      <div>
+        <div className="mb-2 flex items-center gap-2 px-1 text-sm">
+          <label htmlFor="chat-agent" className="text-muted-foreground">
+            Chat with
+          </label>
+          <select
+            id="chat-agent"
+            className={cn(selectClass, "h-8 w-auto")}
+            value={picked?.id ?? ""}
+            onChange={(e) => setPickedAgent(Number(e.target.value) || null)}
+          >
+            {(agents ?? []).map((a) => (
+              <option key={a.id} value={a.id} disabled={a.status !== "active"}>
+                {a.avatar} {a.name}
+                {a.status !== "active" ? ` (${a.status})` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+        <Composer onSend={send} busy={busy} placeholder={`Message ${picked?.is_chief === false ? picked.name : "the Chief"}…`} autoFocus />
+      </div>
+    );
+    // The home page ("/" with no project or agent picked in the link) is Today: the ask box on top of the day's overview.
+    if (!project && !projectParam && !agentParam) {
+      return <TodayHome ask={ask} suggestions={SUGGESTIONS} onSuggest={(s) => void send(s, [])} />;
+    }
     return (
       <div className="flex h-full flex-col items-center justify-center px-4 pb-10">
         <div className="w-full max-w-2xl">
+          {project && (
+            <p className="mb-2 text-center text-sm text-muted-foreground">
+              New chat in{" "}
+              <Link href={`/projects/${project.id}`} className="font-medium text-foreground hover:underline">
+                {project.emoji} {project.name}
+              </Link>
+            </p>
+          )}
           <h1 className="text-center text-2xl font-semibold tracking-tight md:text-3xl">Good to see you, {me.name.split(" ")[0]}.</h1>
           <p className="mt-2 text-center text-sm text-muted-foreground">
             {picked && !picked.is_chief
               ? `Chat directly with ${picked.name} — ${picked.role_description}`
               : "What should the company work on? Your Chief agent will plan, hire and delegate."}
           </p>
-          <div className="mt-8">
-            <div className="mb-2 flex items-center gap-2 px-1 text-sm">
-              <label htmlFor="chat-agent" className="text-muted-foreground">
-                Chat with
-              </label>
-              <select
-                id="chat-agent"
-                className={cn(selectClass, "h-8 w-auto")}
-                value={picked?.id ?? ""}
-                onChange={(e) => setPickedAgent(Number(e.target.value) || null)}
-              >
-                {(agents ?? []).map((a) => (
-                  <option key={a.id} value={a.id} disabled={a.status !== "active"}>
-                    {a.avatar} {a.name}
-                    {a.status !== "active" ? ` (${a.status})` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <Composer onSend={send} busy={busy} placeholder={`Message ${picked?.is_chief === false ? picked.name : "the Chief"}…`} autoFocus />
-          </div>
+          <div className="mt-8">{ask}</div>
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
             {SUGGESTIONS.map((s) => (
               <button
@@ -235,12 +275,17 @@ export function ChatView({ conversationId }: { conversationId?: number }) {
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   return (
     <div className="flex h-full flex-col">
-      <div className="hidden h-12 shrink-0 items-center gap-2 border-b px-4 md:flex">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3 md:h-12 md:px-4">
         <span className="text-lg" aria-hidden>
           {agentAvatar}
         </span>
+        {project && (
+          <Link href={`/projects/${project.id}`} className="shrink-0 text-sm text-muted-foreground hover:text-foreground" title="Open the project">
+            {project.emoji} {project.name} /
+          </Link>
+        )}
         <span className="truncate text-sm font-medium">{data?.conversation.title ?? "New chat"}</span>
-        <span className="text-xs text-muted-foreground">· with {agentName}</span>
+        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">· with {agentName}</span>
       </div>
       <div
         ref={scrollRef}

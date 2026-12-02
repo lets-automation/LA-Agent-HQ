@@ -5,7 +5,8 @@ import Link from "next/link";
 import useSWR, { useSWRConfig } from "swr";
 import { CheckCircle2, ChevronDown, Circle, Clock, Loader2, Network, OctagonX, UserPlus } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/confirm-button";
+import { LoadError } from "@/components/load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMe } from "@/hooks/use-me";
 import { api, ApiError } from "@/lib/api";
@@ -17,6 +18,8 @@ const STATE: Record<MissionStep["state"], { label: string; color: string; icon: 
   todo: { label: "Starting", color: "var(--chart-series)", icon: Loader2, spin: true },
   in_progress: { label: "Working", color: "var(--chart-series)", icon: Loader2, spin: true },
   review: { label: "Done", color: "var(--status-good)", icon: CheckCircle2 },
+  reviewing: { label: "Chief is reviewing", color: "var(--chart-series)", icon: Loader2, spin: true },
+  fixing: { label: "Fixing after review", color: "var(--status-warning)", icon: Loader2, spin: true },
   done: { label: "Done", color: "var(--status-good)", icon: CheckCircle2 },
   blocked: { label: "Blocked", color: "var(--status-critical)", icon: OctagonX },
   backlog: { label: "Waiting", color: "var(--muted-foreground)", icon: Clock },
@@ -28,7 +31,9 @@ const LIVE = new Set(["running", "synthesizing"]);
 export function MissionCard({ missionId }: { missionId: number }) {
   const me = useMe();
   const { mutate } = useSWRConfig();
-  const { data: m } = useSWR<MissionRow>(`/api/missions/${missionId}`, { refreshInterval: (d) => (!d || LIVE.has(d.status) ? 3000 : 0) });
+  const { data: m, error, mutate: reload } = useSWR<MissionRow>(`/api/missions/${missionId}`, {
+    refreshInterval: (d) => (!d ? 15_000 : LIVE.has(d.status) ? 3000 : 0), // a failed load backs off instead of hammering
+  });
   const [open, setOpen] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(true);
   const wasLive = useRef<boolean | null>(null);
@@ -41,6 +46,7 @@ export function MissionCard({ missionId }: { missionId: number }) {
     wasLive.current = live;
   }, [m, mutate]);
 
+  if (!m && error) return <LoadError error={error} what="this mission" onRetry={() => void reload()} />;
   if (!m) return <Skeleton className="h-32 w-full rounded-2xl" />;
   const pct = m.progress.total ? Math.round((m.progress.done / m.progress.total) * 100) : 0;
   const headline =
@@ -76,7 +82,7 @@ export function MissionCard({ missionId }: { missionId: number }) {
             const Icon = st.icon;
             return (
               <li key={s.task_id} className="px-3 py-2">
-                <button type="button" className="flex w-full items-center gap-2.5 text-left" onClick={() => setOpen(open === s.n ? null : s.n)} disabled={!s.result} aria-expanded={open === s.n}>
+                <button type="button" className="flex w-full items-center gap-2.5 text-left" onClick={() => setOpen(open === s.n ? null : s.n)} disabled={!s.result && !s.review} aria-expanded={open === s.n}>
                   <Icon className={`size-4 shrink-0 ${st.spin ? "animate-spin" : ""}`} style={{ color: st.color }} aria-hidden />
                   <span className="w-5 shrink-0 text-xs text-muted-foreground tabular-nums">{s.n}.</span>
                   <span className="min-w-0 flex-1">
@@ -91,6 +97,11 @@ export function MissionCard({ missionId }: { missionId: number }) {
                 {open === s.n && s.result && (
                   <div className="mt-2 ml-12 space-y-1">
                     <p className="rounded-lg bg-muted p-2 text-xs whitespace-pre-wrap">{s.result}</p>
+                    {s.review?.last && (
+                      <p className="text-xs text-muted-foreground">
+                        Chief&rsquo;s review{s.review.attempts ? ` (after ${s.review.attempts} fix round${s.review.attempts === 1 ? "" : "s"})` : ""}: {s.review.last}
+                      </p>
+                    )}
                     <Link href={`/tasks/${s.task_id}`} className="text-xs text-muted-foreground hover:underline">
                       Open the task
                     </Link>
@@ -103,18 +114,21 @@ export function MissionCard({ missionId }: { missionId: number }) {
       )}
       {me.role === "admin" && LIVE.has(m.status) && expanded && (
         <div className="flex justify-end border-t p-2">
-          <Button
+          <ConfirmButton
             size="sm"
             variant="ghost"
-            onClick={() =>
-              void api(`/api/missions/${m.id}/cancel`, { method: "POST" })
+            title={`Cancel the mission “${m.title}”?`}
+            description="Steps not started yet are dropped; agents stop after their current step. Finished results are kept."
+            confirmLabel="Cancel mission"
+            onConfirm={() =>
+              api(`/api/missions/${m.id}/cancel`, { method: "POST" })
                 .then(() => mutate(`/api/missions/${m.id}`))
                 .then(() => toast.success("Mission cancelled"))
                 .catch((err) => toast.error(err instanceof ApiError ? err.message : "Couldn't cancel."))
             }
           >
             Cancel mission
-          </Button>
+          </ConfirmButton>
         </div>
       )}
     </div>

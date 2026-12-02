@@ -1,4 +1,4 @@
-# Local + production stack. For production add docker-compose.prod.yml (Caddy HTTPS + nightly backups), see DEPLOY.md.
+# Local + production stack. For production add docker-compose.prod.yml (Caddy HTTPS + nightly backups), see docs/DEPLOY.md.
 # Host ports bind to 127.0.0.1 only; in production Caddy is the only public entry point.
 
 x-logging: &logging

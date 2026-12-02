@@ -283,7 +283,8 @@ async def test_telegram_link_approvals_and_chat(company: None, db: AsyncSession,
     link = (await client.post("/api/telegram/link", headers=ORIGIN)).json()
     assert link["url"].startswith("https://t.me/la_hq_bot?start=")
     code = link["url"].split("start=")[1]
-    assert telegram.check_code(code) == admin.id and telegram.check_code(code[:-1] + "x") is None
+    tampered = code[:-1] + ("y" if code.endswith("x") else "x")  # always a different last character
+    assert telegram.check_code(code) == admin.id and telegram.check_code(tampered) is None
     assert telegram.check_code(telegram.link_code(staff.id)) == staff.id
 
     await telegram.handle_update(_msg(555, "hello"))

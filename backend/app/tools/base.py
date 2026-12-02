@@ -49,6 +49,17 @@ class ToolError(Exception):
     """A tool failed in an expected way; the message is returned to the model as an error result."""
 
 
+def founders_integration(what: str) -> None:
+    """WhatsApp, email, LinkedIn and the Claude Code routine are set up in .env for the founder's own company.
+    Client companies never send through them (hard rule 1). Raises ToolError for a client company."""
+    from app.db import tenancy
+
+    cid = tenancy.current_company.get()
+    if cid is not None and not tenancy.is_primary_id(cid):
+        raise ToolError(f"{what} is set up for the founder's own company only, so it can't be used for a client company. "
+                        "Prepare the text and the Board sends it from the client's own account.")  # fmt: skip
+
+
 Handler = Callable[[ToolContext, Any], Awaitable[str]]
 
 
@@ -96,9 +107,9 @@ def server_tool(name: str, model: str) -> dict[str, Any]:
 
 
 # Tools every agent gets, whatever its allowlist says.
-ALWAYS_ALLOWED = ("team_list", "team_message")
+ALWAYS_ALLOWED = ("team_list", "team_message", "history_search", "skill_propose", "make_slides", "make_spreadsheet")
 # Tools every Chief gets (it leads missions).
-CHIEF_TOOLS = ("mission_start",)
+CHIEF_TOOLS = ("mission_start", "watcher_create", "deep_research")
 
 
 def granted(agent: Any) -> list[str]:

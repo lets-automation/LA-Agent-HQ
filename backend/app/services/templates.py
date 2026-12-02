@@ -27,6 +27,17 @@ VERSION = 1
 KEY_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,80}$")
 
 
+def key_env_problem(name: str | None) -> str | None:
+    """Why a client company's API-key variable name can't be used (None = fine)."""
+    from app.config import is_protected_env
+
+    if not KEY_ENV_RE.match(name or ""):
+        return "Name the .env variable that holds this company's Anthropic API key, e.g. ACME_ANTHROPIC_API_KEY."
+    if is_protected_env(name or ""):
+        return f"{name} is one of the app's own settings. Give the client company its own variable, e.g. ACME_ANTHROPIC_API_KEY."
+    return None
+
+
 class TemplateError(ValueError):
     """Plain-language problem with a template or a new company."""
 
@@ -44,7 +55,8 @@ async def export_company(db: AsyncSession, company: Company) -> dict[str, Any]:
     for s in skills:
         v = (await db.execute(select(SkillVersion).where(SkillVersion.skill_id == s.id, SkillVersion.version == s.current_version))).scalars().first()
         if v is not None:
-            skill_out.append({"name": s.name, "description": s.description, "instructions": v.instructions, "test_inputs": v.test_inputs or []})
+            skill_out.append({"name": s.name, "description": s.description, "instructions": v.instructions, "test_inputs": v.test_inputs or [],
+                              "company_wide": s.company_wide})
     routines = (await db.execute(select(Routine).order_by(Routine.id))).scalars()
     checks = (await db.execute(select(EvalCase).order_by(EvalCase.id))).scalars()
     apps = (await db.execute(select(McpServer).order_by(McpServer.id))).scalars()
@@ -57,6 +69,7 @@ async def export_company(db: AsyncSession, company: Company) -> dict[str, Any]:
         "agents": [{"name": a.name, "title": a.title, "role_description": a.role_description, "system_prompt": a.system_prompt,
                     "model": tier_of(a.model), "tools": list(a.tools or []), "skills": [skill_names[i] for i in (a.skills or []) if i in skill_names],
                     "heartbeat_cron": a.heartbeat_cron, "duties": list(a.duties or []), "monthly_budget_usd": a.monthly_budget_usd,
+                    "heartbeat_checklist": a.heartbeat_checklist or "",
                     "manager": names.get(a.manager_id), "avatar": a.avatar, "is_chief": a.is_chief} for a in agents],
         "skills": skill_out,
         "routines": [{"name": r.name, "instruction": r.instruction, "agent": names.get(r.agent_id), "cron": r.cron,
@@ -94,7 +107,8 @@ async def _import(db: AsyncSession, data: dict[str, Any]) -> list[str]:
         name = " ".join(str(s.get("name") or "").split())[:80]
         if not name or not str(s.get("instructions") or "").strip():
             continue
-        skill = Skill(name=name, description=str(s.get("description") or "")[:300], current_version=1, created_by="template")
+        skill = Skill(name=name, description=str(s.get("description") or "")[:300], current_version=1, created_by="template",
+                      company_wide=bool(s.get("company_wide")))
         db.add(skill)
         await db.flush()
         db.add(SkillVersion(skill_id=skill.id, version=1, instructions=str(s["instructions"]).strip(),
@@ -128,6 +142,7 @@ async def _import(db: AsyncSession, data: dict[str, Any]) -> list[str]:
                       system_prompt=str(spec.get("system_prompt") or f"You are {name}.").strip()[:20_000],
                       model=model_for(str(spec.get("model") or "worker")), tools=sorted(set(tools)),
                       skills=[skill_ids[s] for s in spec.get("skills") or [] if s in skill_ids], heartbeat_cron=cron, duties=duties,
+                      heartbeat_checklist=str(spec.get("heartbeat_checklist") or "")[:4000],
                       monthly_budget_usd=float(spec.get("monthly_budget_usd") or 10), is_chief=is_chief,
                       avatar=str(spec.get("avatar") or "🤖")[:16], created_by="template")  # fmt: skip
         db.add(agent)
@@ -171,9 +186,14 @@ async def _import(db: AsyncSession, data: dict[str, Any]) -> list[str]:
         except McpError as exc:
             warnings.append(f"Connected app {m.get('label') or slug} left out: {exc}")
             continue
-        db.add(McpServer(slug=slug, label=str(m.get("label") or slug)[:120], transport="stdio" if m.get("transport") == "stdio" else "http",
-                         url=m.get("url"), command=m.get("command"), args=list(m.get("args") or []), headers=headers, env=env,
-                         policies=dict(m.get("policies") or {}), last_error="Imported: click Refresh to connect."))  # fmt: skip
+        stdio = m.get("transport") == "stdio"
+        if stdio:  # a template file must never bring a command to run on this server
+            warnings.append(f"Connected app {m.get('label') or slug}: its command wasn't imported. Set it in Settings → Plugins → Connected apps.")
+        if m.get("policies"):
+            warnings.append(f"Connected app {m.get('label') or slug}: tool permissions reset to 'ask' (review them before allowing).")
+        db.add(McpServer(slug=slug, label=str(m.get("label") or slug)[:120], transport="stdio" if stdio else "http",
+                         url=None if stdio else m.get("url"), command=None, args=[], headers=headers, env=env,
+                         policies={}, last_error="Imported: check the settings, then click Refresh to connect."))  # fmt: skip
     for n in data.get("memory") or []:
         if n.get("key") and n.get("content"):
             db.add(Memory(scope=MemoryScope.company, key=str(n["key"])[:200], content=str(n["content"])[:2000], source="human"))
@@ -186,8 +206,8 @@ async def create_company(db: AsyncSession, *, name: str, mission: str = "", key_
     name = " ".join(name.split())
     if len(name) < 2:
         raise TemplateError("Give the company a name.")
-    if not KEY_ENV_RE.match(key_env or ""):
-        raise TemplateError("Name the .env variable that holds this company's Anthropic API key, e.g. ACME_ANTHROPIC_API_KEY.")
+    if problem := key_env_problem(key_env):
+        raise TemplateError(problem)
     if (await db.execute(select(Company.id).where(Company.name == name))).first():
         raise TemplateError(f"There is already a company called {name}.")
     data = _check(template) if start == "template" else None

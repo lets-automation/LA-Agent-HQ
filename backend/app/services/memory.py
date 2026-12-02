@@ -79,3 +79,75 @@ async def record_lesson(task_id: int) -> Memory | None:
         db.add(note)
         await db.commit()
         return note
+
+
+SKILL_SUGGEST_MIN_STEPS = 6  # a task that took this many tool steps (or review rounds) may hold a reusable method
+SKILL_SYSTEM = (
+    "You decide whether a finished task taught an AI agent a reusable method worth saving as a skill (a procedure, "
+    "format or checklist that will clearly help on similar future tasks). Most tasks don't. Reply with JSON only: "
+    '{"propose": false} or {"propose": true, "name": "<3-6 words>", "description": "<when to use it>", '
+    '"instructions": "<numbered steps another agent can follow, with output format and quality bar>", "reason": "<one line>"}.'
+)
+
+
+async def after_task_done(task_id: int) -> None:
+    """Lesson note, then (hard tasks only) a skill proposal for the Board."""
+    await record_lesson(task_id)
+    await suggest_skill(task_id)
+
+
+async def suggest_skill(task_id: int) -> bool:
+    """If the task was hard, ask MODEL_CHEAP whether its method is reusable; if so, file `skill_propose` for approval."""
+    import json
+    import re
+
+    from app.db import tenancy
+    from app.models import Approval, Mission, Run
+    from app.services import approvals
+    from app.tools.base import REGISTRY, ToolContext
+
+    async with sessionmaker()() as db:
+        task = await db.get(Task, task_id)
+        if task is None or task.assignee_agent_id is None:
+            return False
+        company = await tenancy.current_row(db)
+        if company is not None and (company.settings_json or {}).get("skill_suggestions") is False:
+            return False
+        if (await db.execute(select(Approval.id).where(Approval.task_id == task_id, Approval.action_type == "skill_propose"))).first():
+            return False
+        runs = (await db.execute(select(Run).where(Run.task_id == task_id))).scalars().all()
+        steps = sum(len(r.steps_json or []) for r in runs)
+        rounds = 0
+        if task.mission_id:
+            mission = await db.get(Mission, task.mission_id)
+            rounds = int(((mission.reviews or {}).get(str(task.id)) or {}).get("attempts", 0)) if mission else 0
+        if steps < SKILL_SUGGEST_MIN_STEPS and rounds == 0:
+            return False
+        agent_id = task.assignee_agent_id
+        tools_used = sorted({s.get("tool", "") for r in runs for s in (r.steps_json or []) if s.get("tool")})
+        prompt = (f"Task: {task.title}\nDescription: {task.description[:1500]}\nResult: {task.result_summary[:2500]}\n"
+                  f"Tool steps: {steps} ({', '.join(tools_used)}); review rounds: {rounds}")  # fmt: skip
+    try:
+        text_, _ = await gateway.complete(model=get_settings().model_cheap, system=SKILL_SYSTEM, prompt=prompt, max_tokens=1200,
+                                          meta=CallMeta(agent_id=agent_id, task_id=task_id, purpose="skill_suggest"))  # fmt: skip
+    except LLMError as exc:
+        log.info("no skill suggestion for task %s: %s", task_id, exc)
+        return False
+    m = re.search(r"\{.*\}", text_ or "", re.DOTALL)
+    try:
+        data = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        return False
+    if not data.get("propose"):
+        return False
+    tool = REGISTRY["skill_propose"]
+    try:
+        args = tool.input_model.model_validate({**data, "reason": str(data.get("reason") or f"Learned from task #{task_id}")[:1000]})
+        ctx = ToolContext(agent_id=agent_id, task_id=task_id)
+        if tool.pre_check is not None:
+            await tool.pre_check(ctx, args)
+        await approvals.submit(ctx, tool, args)
+    except Exception as exc:  # noqa: BLE001 — a weak suggestion must never break anything
+        log.info("skill suggestion for task %s dropped: %s", task_id, exc)
+        return False
+    return True

@@ -2,25 +2,43 @@
 
 ## Connected apps (MCP)
 
-**Settings → Connected apps (MCP)** gives agents tools from other apps (Google Sheets, Notion, a CRM, Zapier MCP,
-your own server) over the Model Context Protocol.
+**Settings → Plugins → Add app** gives agents tools from other apps (Gmail, Google Calendar/Drive/Docs/Sheets, Notion,
+a CRM, Zapier MCP, your own server) over the Model Context Protocol.
 
-1. Click **Add app** and choose how to reach the server:
-   - **URL**, for hosted MCP servers (Streamable HTTP), e.g. `https://mcp.example.com/mcp`.
-   - **Command**, for servers you run inside the backend container, e.g. `npx` with arguments
-     `-y @some/mcp-server`. Node is already in the image.
-2. **Tokens never go in the app.** Write a reference like `${SHEETS_TOKEN}` as the header or variable value, put
-   `SHEETS_TOKEN=…` in `.env`, and run `docker compose up -d api worker`.
-3. The app connects and lists the server's tools. Each tool gets a policy:
-   - **Allowed**: the agent uses it directly. This is the default for tools the server marks read-only.
-   - **Ask first**: the call goes to **Approvals** (and Telegram) with the exact arguments, and runs only if you
-     approve it. This is the default for everything else.
-   - **Off**: agents never see the tool.
-4. Give an agent the app on its **Tools** tab by ticking `mcp:<short name>`. Removing the app takes it away from
-   every agent.
+1. **Add app.** Pick a popular Google app, or paste the app's MCP address (from its docs, usually ending in `/mcp`).
+   The name fills itself in. Advanced: start a server inside the backend container with a command (e.g. `npx`).
+2. **The app's page opens** (`Settings → Plugins → <app>`): status, what agents can do, the tools, who can use it.
+3. **Sign in** if the app asks (all Google apps do): press **Sign in with Google**, approve on Google's screen, and you
+   come back signed in. Agents then act as that account; the sign-in renews by itself. **Sign out** on the same page.
+   Apps that take a fixed token instead: switch on "It needs an access token" when adding and put the token in `.env`
+   (`GMAIL_TOKEN=…`); the app only stores the variable's name.
+4. **Permissions per tool:** **Allow** (runs at once; default for read-only tools), **Ask me** (waits in Approvals and
+   on Telegram with the exact arguments; default for anything that sends, changes or deletes), **Off** (hidden).
+   "Allow all reads" / "Ask for all changes" set them in one go.
+5. **Who can use it:** switch agents on in the app page (or tick `mcp:<short name>` on an agent's Tools tab).
 
 Tools appear to agents as `mcp__<short name>__<tool>`. Results are cut at 20,000 characters. Click **Refresh** after
 the server adds new tools.
+
+### One-time setup for "Sign in with Google" (about 5 minutes)
+
+Google doesn't let apps register themselves, so LA Agent HQ uses an OAuth client in **your** Google Cloud project:
+
+1. Open [Google Cloud → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials) (any project).
+2. **OAuth consent screen:** type *External* (or *Internal* if you use Google Workspace), your app name, and add your
+   own Google account under **Test users**.
+3. **Create credentials → OAuth client ID → Web application.** Authorized redirect URI:
+   `http://localhost:3000/api/mcp/oauth/callback` (on the server: `https://<HQ_DOMAIN>/api/mcp/oauth/callback`, and set
+   `PUBLIC_URL=https://<HQ_DOMAIN>` in `.env`). The app page shows the exact URI with a copy button.
+4. **Enable the API** for each app in the same project (Gmail API, Google Calendar API, Google Drive API, …).
+5. In `.env`: `GOOGLE_OAUTH_CLIENT_ID=…` and `GOOGLE_OAUTH_CLIENT_SECRET=…`, then `docker compose up -d api worker`.
+
+Good to know: while the consent screen is in *Testing*, Google ends the sign-in after 7 days, so you sign in again
+weekly. *Internal* (Workspace) apps don't have that limit; publishing an *External* app with Gmail access needs
+Google's verification.
+
+**Where the sign-in is kept:** encrypted in the database (key: `APP_ENCRYPTION_KEY`, or derived from `SESSION_SECRET`),
+never logged and never sent to the browser. Changing that key only means signing in again.
 
 ## Skills
 

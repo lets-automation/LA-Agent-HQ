@@ -33,6 +33,10 @@ class McpServer(CompanyScoped, TimestampMixin, Base):
     policies: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
     last_error: Mapped[str | None] = mapped_column(Text)
     refreshed_at: Mapped[datetime | None] = mapped_column(AwareDateTime())
+    # Sign-in the server says it needs (OAuth protected-resource metadata, RFC 9728), found on refresh: {} = none.
+    auth: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # The signed-in account's tokens, encrypted (services/mcp_oauth.py). Never returned by the API.
+    oauth_secret: Mapped[str | None] = mapped_column(Text)
 
 
 class Skill(CompanyScoped, TimestampMixin, Base):
@@ -46,6 +50,8 @@ class Skill(CompanyScoped, TimestampMixin, Base):
     description: Mapped[str] = mapped_column(String(300), default="")
     current_version: Mapped[int] = mapped_column(Integer, default=1)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Company style guide: applies to every agent (brand voice, languages, formats), attached or not.
+    company_wide: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[str] = mapped_column(String(40), default="human")
     updated_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow, onupdate=utcnow)
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Bot, Loader2 } from "lucide-react";
@@ -68,6 +69,7 @@ function LoginForm() {
 }
 
 export default function LoginPage() {
+  usePageTitle("Sign in");
   return (
     <main className="flex min-h-full items-center justify-center bg-muted/40 px-4 py-10">
       <Suspense>

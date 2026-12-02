@@ -19,12 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, "/app/backend")
 
-from sqlalchemy import select  # noqa: E402
-
 from app.db.session import sessionmaker  # noqa: E402
 from app.models import KnowledgeDoc  # noqa: E402
 from app.rag.store import KNOWLEDGE_EXTS, ingest_doc  # noqa: E402
 from app.services import files as files_svc  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 
 
 async def main(folder: Path) -> int:
@@ -32,6 +31,15 @@ async def main(folder: Path) -> int:
     if not paths:
         print(f"No documents in {folder} (supported: {', '.join(sorted(KNOWLEDGE_EXTS))}).")
         return 0
+    # The repo's knowledge/ folder belongs to the founder's own (primary) company, never a client company.
+    from app.db import tenancy
+
+    async with sessionmaker()() as db:
+        primary = await tenancy.primary_id(db)
+    if primary is None:
+        print("No company yet: start the app once so it creates your company, then run this again.")
+        return 1
+    tenancy.set_company(primary)
     done = 0
     for path in paths:
         data = path.read_bytes()

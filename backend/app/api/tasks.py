@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,14 +12,18 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import admin_user, current_user
+from app.config import get_settings
+from app.db import tenancy
 from app.db.session import get_db
 from app.models import (
     Agent,
+    Conversation,
     Deliverable,
     DeliverableKind,
     Goal,
     GoalKind,
     GoalStatus,
+    LLMUsage,
     Run,
     Task,
     TaskComment,
@@ -32,6 +36,19 @@ from app.services import export
 from app.services import tasks as task_svc
 
 router = APIRouter(prefix="/api", tags=["work"])
+
+
+def _preview(d: Deliverable) -> str:
+    """Short text preview (decks show their slide titles, not their JSON)."""
+    if d.kind == DeliverableKind.slides:
+        import json
+
+        try:
+            deck = json.loads(d.content)
+            return "Slides: " + " · ".join(str(s.get("title") or "") for s in deck.get("slides") or [])[:300]
+        except ValueError:
+            return "Slides"
+    return d.content[:300]
 
 
 def _iso(d: datetime | None) -> str | None:
@@ -266,7 +283,7 @@ async def delete_goal(goal_id: int, _admin: User = Depends(admin_user), db: Asyn
 def deliverable_row(d: Deliverable, agents: dict[int, Agent], *, full: bool = False) -> dict[str, Any]:
     a = agents.get(d.agent_id) if d.agent_id else None
     out = {"id": d.id, "task_id": d.task_id, "kind": d.kind.value, "title": d.title, "agent_name": a.name if a else None,
-           "agent_avatar": a.avatar if a else None, "created_at": _iso(d.created_at), "preview": d.content[:300]}  # fmt: skip
+           "agent_avatar": a.avatar if a else None, "created_at": _iso(d.created_at), "preview": _preview(d)}  # fmt: skip
     if full:
         out["content"] = d.content
     return out
@@ -290,13 +307,26 @@ async def get_deliverable(deliverable_id: int, _user: User = Depends(current_use
 
 
 @router.get("/deliverables/{deliverable_id}/download")
-async def download_deliverable(deliverable_id: int, format: str = Query(default="docx", pattern="^(md|docx|proposal|csv|xlsx)$"),
+async def download_deliverable(deliverable_id: int, format: str = Query(default="docx", pattern="^(md|docx|proposal|csv|xlsx|pptx)$"),
                                _user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> Response:  # fmt: skip
     d = await db.get(Deliverable, deliverable_id)
     if d is None:
         raise HTTPException(404, "Deliverable not found.")
-    safe = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in d.title).strip()[:80] or f"deliverable-{d.id}"
-    if format in ("docx", "proposal"):  # proposal = Word with the company letterhead
+    safe = " ".join(d.title.split())[:80] or f"deliverable-{d.id}"
+    if d.kind == DeliverableKind.slides or format == "pptx":
+        if d.kind != DeliverableKind.slides:
+            raise HTTPException(400, "Only decks can be downloaded as PowerPoint.")
+        import json
+
+        s = get_settings()
+        company = await tenancy.current_row(db)
+        try:
+            deck = json.loads(d.content)
+        except ValueError as exc:
+            raise HTTPException(500, "This deck is damaged.") from exc
+        data = export.slides_to_pptx(deck, company=company.name if company else s.company_name, tagline=s.company_tagline)
+        mime, format = "application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"
+    elif format in ("docx", "proposal"):  # proposal = Word with the company letterhead
         agent = await db.get(Agent, d.agent_id) if d.agent_id else None
         branded = format == "proposal"
         subtitle = "Prepared by Lets Automation" if branded else f"Prepared by {agent.name if agent else 'LA Agent HQ'}"
@@ -305,16 +335,24 @@ async def download_deliverable(deliverable_id: int, format: str = Query(default=
     elif format == "xlsx":
         if d.kind != DeliverableKind.dataset:
             raise HTTPException(400, "Only datasets can be downloaded as Excel.")
-        data, mime = export.csv_to_xlsx(d.content, d.title), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        data = export.csv_to_xlsx_chart(d.content, d.title, (d.meta or {}).get("chart"))
+        mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     else:
         data, mime = d.content.encode(), "text/csv" if format == "csv" else "text/markdown"
-    return Response(data, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{safe}.{format}"'})
+    return Response(data, media_type=mime, headers={"Content-Disposition": export.content_disposition(f"{safe}.{format}", f"deliverable-{d.id}")})
 
 
 # --- runs --------------------------------------------------------------------------------------------------------
 
 
-def run_row(r: Run, agents: dict[int, Agent], *, full: bool = False) -> dict[str, Any]:
+async def hidden_chat_runs(db: AsyncSession, runs: list[Run], user: User) -> set[int]:
+    """Chat runs belong to someone else's private chat (or a deleted one): show that they happened, not their content."""
+    conv_ids = {r.conversation_id for r in runs if r.trigger == "chat" and r.conversation_id}
+    owners = dict((await db.execute(select(Conversation.id, Conversation.user_id).where(Conversation.id.in_(conv_ids)))).all()) if conv_ids else {}
+    return {r.id for r in runs if r.trigger == "chat" and (r.conversation_id is None or owners.get(r.conversation_id) != user.id)}
+
+
+def run_row(r: Run, agents: dict[int, Agent], *, full: bool = False, private: bool = False) -> dict[str, Any]:
     a = agents.get(r.agent_id)
     out = {
         "id": r.id, "agent_id": r.agent_id, "agent_name": a.name if a else None, "agent_avatar": a.avatar if a else None,
@@ -324,22 +362,64 @@ def run_row(r: Run, agents: dict[int, Agent], *, full: bool = False) -> dict[str
     }  # fmt: skip
     if full:
         out |= {"summary": r.summary, "step_list": r.steps_json or [], "note": r.note}
+    if private:
+        out |= {"summary": "Private chat with another person.", "steps": 0, "conversation_id": None, "private": True}
     return out
 
 
 @router.get("/runs")
-async def list_runs(agent_id: int | None = None, limit: int = Query(default=50, le=200), _user: User = Depends(current_user),
+async def list_runs(agent_id: int | None = None, limit: int = Query(default=50, le=200), user: User = Depends(current_user),
                     db: AsyncSession = Depends(get_db)) -> list[dict[str, Any]]:  # fmt: skip
     q = select(Run).order_by(Run.id.desc()).limit(limit)
     if agent_id is not None:
         q = q.where(Run.agent_id == agent_id)
     agents = await _names(db)
-    return [run_row(r, agents) for r in (await db.execute(q)).scalars()]
+    runs = list((await db.execute(q)).scalars())
+    hidden = await hidden_chat_runs(db, runs, user)
+    return [run_row(r, agents, private=r.id in hidden) for r in runs]
 
 
 @router.get("/runs/{run_id}")
-async def get_run(run_id: int, _user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def get_run(run_id: int, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     r = await db.get(Run, run_id)
-    if r is None:
+    if r is None or r.id in await hidden_chat_runs(db, [r], user):
         raise HTTPException(404, "Run not found.")
     return run_row(r, await _names(db), full=True)
+
+
+def _aware(d: datetime) -> datetime:
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+@router.get("/runs/{run_id}/timeline")
+async def run_timeline(run_id: int, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Model calls (from the usage ledger) and tool steps of one run on one time axis, in ms from the run's start."""
+    r = await db.get(Run, run_id)
+    if r is None or r.id in await hidden_chat_runs(db, [r], user):
+        raise HTTPException(404, "Run not found.")
+    calls = (await db.execute(select(LLMUsage).where(LLMUsage.run_id == run_id).order_by(LLMUsage.id))).scalars().all()
+    origin = _aware(r.started_at or r.created_at)
+    items: list[dict[str, Any]] = []
+    for c in calls:  # the ledger row is written when the call ends
+        end = _aware(c.created_at)
+        start_ms = int((end - origin).total_seconds() * 1000) - c.duration_ms
+        items.append({"kind": "model", "label": c.model, "purpose": c.purpose, "start_ms": max(0, start_ms), "ms": c.duration_ms,
+                      "input_tokens": c.input_tokens + c.cache_read_tokens + c.cache_write_tokens, "output_tokens": c.output_tokens,
+                      "cost_usd": round(c.cost_usd, 5), "status": "done"})  # fmt: skip
+    for s in r.steps_json or []:
+        if not s.get("at"):
+            continue  # steps from before Group E carry no timing
+        try:
+            start_ms = int((_aware(datetime.fromisoformat(s["at"])) - origin).total_seconds() * 1000)
+        except (TypeError, ValueError):
+            continue
+        items.append({"kind": "tool", "label": s.get("tool", ""), "summary": s.get("summary", ""), "start_ms": max(0, start_ms),
+                      "ms": int(s.get("ms") or 0), "status": s.get("status", "done")})  # fmt: skip
+    items.sort(key=lambda i: i["start_ms"])
+    end_at = _aware(r.finished_at) if r.finished_at else None
+    total = int((end_at - origin).total_seconds() * 1000) if end_at else max((i["start_ms"] + i["ms"] for i in items), default=0)
+    model_ms = sum(i["ms"] for i in items if i["kind"] == "model")
+    tool_ms = sum(i["ms"] for i in items if i["kind"] == "tool")
+    return {"run_id": r.id, "status": r.status.value, "total_ms": max(total, 0), "model_ms": model_ms, "tool_ms": tool_ms,
+            "calls": len(calls), "tokens": sum(c.input_tokens + c.output_tokens + c.cache_read_tokens + c.cache_write_tokens for c in calls),
+            "items": items}  # fmt: skip

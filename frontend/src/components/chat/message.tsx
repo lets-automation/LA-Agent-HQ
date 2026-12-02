@@ -77,7 +77,7 @@ export function MessageBubble({
         )}
         <ChatCards cards={m.cards} />
         {!live && (
-          <div className="mt-1 flex items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100">
+          <div className="mt-1 flex items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
             {m.content && (
               <Tooltip>
                 <TooltipTrigger

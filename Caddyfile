@@ -29,6 +29,10 @@
 
 	log {
 		output stdout
-		format console
+		# Routine webhook URLs carry a secret token: never write it to the access log.
+		format filter {
+			request>uri regexp /hooks/[^/?]+ /hooks/REDACTED
+			wrap console
+		}
 	}
 }

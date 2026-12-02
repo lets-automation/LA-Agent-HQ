@@ -3,12 +3,14 @@ external tools, file an Approval instead)."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
 from pydantic import ValidationError
 
 import app.tools.all  # noqa: F401  (populate the tool registry)
+from app import obs
 from app.db.session import sessionmaker
 from app.models import Agent
 from app.services import approvals
@@ -19,6 +21,7 @@ log = logging.getLogger(__name__)
 
 
 WEB_TOOL_NAMES = ("web_search", "web_fetch")
+WEB_LOOKUP_TIMEOUT_S = 180
 
 
 async def _web_tool(agent: Agent | None, name: str, raw_input: Any) -> tuple[str, bool, str]:
@@ -28,13 +31,36 @@ async def _web_tool(agent: Agent | None, name: str, raw_input: Any) -> tuple[str
         return f"You are not allowed to use {name}.", True, f"{name} not allowed"
     args = raw_input if isinstance(raw_input, dict) else {}
     label = f"Searched web: {args.get('query', '')}" if name == "web_search" else f"Read web page: {args.get('url', '')}"
+    if name == "web_fetch":  # the CLI fetches from this server: public websites only (no internal addresses)
+        from app.services.netguard import BlockedURL, check_public_url
+
+        try:
+            await check_public_url(str(args.get("url") or ""))
+        except BlockedURL as exc:
+            return f"web_fetch refused: {exc}", True, "web_fetch refused"
     try:
-        return await cli_backend.web_lookup(name, args), False, label.strip()
+        # One lookup must not eat the whole run (MAX_RUN_MINUTES): give up after a few minutes and tell the agent.
+        return await asyncio.wait_for(cli_backend.web_lookup(name, args), timeout=WEB_LOOKUP_TIMEOUT_S), False, label.strip()
+    except TimeoutError:
+        return f"{name} timed out after {WEB_LOOKUP_TIMEOUT_S // 60} min. Try a narrower query or another page.", True, f"{name} timed out"
     except cli_backend.CLIError as exc:
         return f"{name} failed: {exc}", True, f"{name} failed"
+    except Exception:  # noqa: BLE001 — a broken lookup is a tool error, not a crashed run
+        log.exception("%s lookup crashed", name)
+        return f"{name} failed unexpectedly. Try again or continue without it.", True, f"{name} failed"
 
 
 async def execute_tool(ctx: ToolContext, name: str, raw_input: Any) -> tuple[str, bool, str]:
+    """Runs one tool call inside an `execute_tool` span (see app/obs.py)."""
+    with obs.span(f"execute_tool {name}", **{"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name,
+                                             "la.agent_id": ctx.agent_id, "la.run_id": ctx.run_id}) as sp:  # fmt: skip
+        content, is_error, summary = await _execute_tool(ctx, name, raw_input)
+        if is_error:
+            obs.mark_error(sp, content)
+        return content, is_error, summary
+
+
+async def _execute_tool(ctx: ToolContext, name: str, raw_input: Any) -> tuple[str, bool, str]:
     """Returns (result text for the model, is_error, status line for the UI)."""
     tool = REGISTRY.get(name)
     allow_key = name

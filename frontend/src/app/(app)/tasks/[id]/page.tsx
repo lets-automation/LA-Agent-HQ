@@ -1,5 +1,7 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
+import { ConfirmButton } from "@/components/confirm-button";
 import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -31,6 +33,7 @@ export default function TaskPage() {
   const { data: agents } = useAgents();
   const working = (t?: TaskDetail) => t?.run_list.some((r) => r.status === "running" || r.status === "queued");
   const { data: task, error, mutate } = useSWR<TaskDetail>(`/api/tasks/${id}`, { refreshInterval: (t) => (working(t) ? 3000 : 15_000) });
+  usePageTitle(task?.title ?? "Task");
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -103,9 +106,9 @@ export default function TaskPage() {
           </Link>
         )}
         {me.role === "admin" && (
-          <Button variant="ghost" size="icon-sm" aria-label="Delete task" onClick={() => void remove()}>
+          <ConfirmButton variant="ghost" size="icon-sm" aria-label="Delete task" title={`Delete the task “${task.title}”?`} description="Its comments and run history go too. This can’t be undone." onConfirm={remove}>
             <Trash2 />
-          </Button>
+          </ConfirmButton>
         )}
       </div>
 

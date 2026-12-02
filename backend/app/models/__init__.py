@@ -2,7 +2,8 @@
 
 from app.models.agent import Agent, AgentStatus
 from app.models.approval import Approval, ApprovalStatus
-from app.models.chat import Conversation, Message, UploadedFile
+from app.models.automation import ChannelLink, ResearchJob, Watcher
+from app.models.chat import ChatProject, Conversation, Message, UploadedFile
 from app.models.comms import LeadMessage, Routine, TelegramLink
 from app.models.core import DEFAULT_MISSION, Company, Role, User, UserSession
 from app.models.hiring import HireRequest, HireStatus, InboxItem, InboxKind
@@ -34,6 +35,8 @@ __all__ = [
     "Alert",
     "Approval",
     "ApprovalStatus",
+    "ChannelLink",
+    "ChatProject",
     "Company",
     "Conversation",
     "Deliverable",
@@ -60,6 +63,7 @@ __all__ = [
     "MemoryScope",
     "Message",
     "Mission",
+    "ResearchJob",
     "Role",
     "Routine",
     "Run",
@@ -74,4 +78,5 @@ __all__ = [
     "UploadedFile",
     "User",
     "UserSession",
+    "Watcher",
 ]

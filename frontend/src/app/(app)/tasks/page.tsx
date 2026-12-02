@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
@@ -7,6 +8,7 @@ import {
   DndContext,
   KeyboardSensor,
   PointerSensor,
+  TouchSensor,
   useDraggable,
   useDroppable,
   useSensor,
@@ -190,6 +192,7 @@ function NewGoalDialog({ open, onOpenChange, goals }: { open: boolean; onOpenCha
 }
 
 export default function TasksPage() {
+  usePageTitle("Tasks");
   const [view, setView] = useState<"board" | "list">("board");
   const [goal, setGoal] = useState<number | null>(null);
   const [assignee, setAssignee] = useState("");
@@ -199,7 +202,12 @@ export default function TasksPage() {
   const { data: agents } = useAgents();
   const { data: goals } = useSWR<Goal[]>("/api/goals");
   const { data: tasks, error, mutate } = useSWR<TaskRow[]>("/api/tasks", { refreshInterval: 10_000 });
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
+  // Touch: press-and-hold to drag, so a normal swipe still scrolls the board on a phone.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
+    useSensor(KeyboardSensor),
+  );
 
   const filtered = useMemo(
     () =>
@@ -257,8 +265,26 @@ export default function TasksPage() {
             </option>
           ))}
         </select>
+        {/* Phones/tablets: the goal tree is hidden, so goals are a simple picker here. */}
+        <select
+          className={cn(selectClass, "w-auto lg:hidden")}
+          value={goal ?? ""}
+          aria-label="Filter by goal"
+          onChange={(e) => setGoal(e.target.value ? Number(e.target.value) : null)}
+        >
+          <option value="">All goals</option>
+          {(goals ?? []).map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.kind === "project" ? "↳ " : ""}
+              {g.title}
+            </option>
+          ))}
+        </select>
+        <Button variant="outline" size="sm" className="lg:hidden" onClick={() => setCreatingGoal(true)}>
+          New goal
+        </Button>
         {goal !== null && (
-          <Button variant="outline" size="sm" onClick={() => setGoal(null)}>
+          <Button variant="outline" size="sm" className="hidden lg:inline-flex" onClick={() => setGoal(null)}>
             Goal: {goals?.find((g) => g.id === goal)?.title} ✕
           </Button>
         )}

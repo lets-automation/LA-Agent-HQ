@@ -1,4 +1,4 @@
-"""Settings → Telegram: connect your Telegram chat to the bot, test it, disconnect."""
+"""Settings → Plugins → Telegram: connect your Telegram chat to the bot, test it, disconnect."""
 
 from __future__ import annotations
 

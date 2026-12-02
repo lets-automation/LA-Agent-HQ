@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { AlertTriangle, Building2, CheckCircle2, Download, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { selectClass } from "@/components/agents/agent-form";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -30,7 +31,7 @@ function suggestEnv(name: string) {
 /** Settings → Companies: separate AI offices (e.g. for clients), each with isolated data and its own API key. */
 export function Companies() {
   const router = useRouter();
-  const { data, mutate } = useSWR<CompanyRow[]>("/api/companies");
+  const { data, mutate, error: dataError } = useSWR<CompanyRow[]>("/api/companies");
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [mission, setMission] = useState("");
@@ -93,6 +94,8 @@ export function Companies() {
     }
   }
 
+  if (!data && dataError) return <LoadError error={dataError} onRetry={() => void mutate()} />;
+
   if (!data) return <Skeleton className="h-32 w-full" />;
   return (
     <div className="space-y-3" id="companies">
@@ -152,9 +155,9 @@ export function Companies() {
           </DialogHeader>
           <div className="grid gap-3">
             <div>
-              <Label htmlFor="co-name">Name</Label>
+              <Label htmlFor="new-co-name">Name</Label>
               <Input
-                id="co-name"
+                id="new-co-name"
                 value={name}
                 placeholder="Kiran Gems"
                 onChange={(e) => {
@@ -164,8 +167,8 @@ export function Companies() {
               />
             </div>
             <div>
-              <Label htmlFor="co-mission">Mission (optional)</Label>
-              <Textarea id="co-mission" rows={2} value={mission} onChange={(e) => setMission(e.target.value)} placeholder="Grow Kiran Gems' export orders with AI automation." />
+              <Label htmlFor="new-co-mission">Mission (optional)</Label>
+              <Textarea id="new-co-mission" rows={2} value={mission} onChange={(e) => setMission(e.target.value)} placeholder="Grow Kiran Gems' export orders with AI automation." />
             </div>
             <div>
               <Label htmlFor="co-key">API key variable in .env</Label>

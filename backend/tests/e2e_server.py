@@ -38,6 +38,7 @@ from tests.fakes import (  # noqa: E402
     FakeAnthropic,
     agent_of,
     chief_reviewer,
+    first_user_text,
     is_tool_result_turn,
     last_user_text,
     reply,
@@ -97,6 +98,12 @@ class E2EClaude(FakeAnthropic):
                 tool("task_create", {"title": "Draft outreach for 3 of them", "description": "Short WhatsApp drafts.",
                                      "assignee": "Sales Writer", "goal_id": 1}),
             )  # fmt: skip
+        if "slogan" in said.lower():  # chat projects: prove the project's instructions reached the agent
+            system = kwargs.get("system") or []
+            joined = "".join(b.get("text", "") for b in system) if isinstance(system, list) else str(system)
+            m = re.search(r"## Project: ([^\n]+)", joined)
+            where = f"Following the {m.group(1)} project rules" if m else "No project rules"
+            return reply(text(f"{where}: **Automate the boring, win the deal.**"))
         if "price" in said.lower():
             quoted = "49999" if "49999" in said else "unknown"
             return reply(text(f"Our setup price in the attached file is **₹{quoted}**."))
@@ -112,7 +119,7 @@ class E2EClaude(FakeAnthropic):
     @staticmethod
     def sales_writer(kwargs: dict[str, Any]) -> dict[str, Any]:
         """Follow-up tasks -> a WhatsApp draft for lead #1 (waits in Approvals); other tasks -> a saved deliverable."""
-        brief = last_user_text(kwargs) if not is_tool_result_turn(kwargs) else str(kwargs["messages"][0]["content"])
+        brief = last_user_text(kwargs) if not is_tool_result_turn(kwargs) else first_user_text(kwargs)
         if "follow up" in brief.lower():
             if is_tool_result_turn(kwargs):
                 return reply(text("Drafted a WhatsApp follow-up; it is waiting for the Board's approval."))
@@ -136,8 +143,7 @@ class E2EClaude(FakeAnthropic):
 
     @staticmethod
     def _in_inbox_run(kwargs: dict[str, Any]) -> bool:
-        first = kwargs["messages"][0]["content"]
-        return isinstance(first, str) and "New items in your inbox" in first
+        return "New items in your inbox" in first_user_text(kwargs)
 
 
 async def setup() -> None:

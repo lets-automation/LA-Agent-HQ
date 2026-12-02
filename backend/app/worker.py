@@ -29,12 +29,25 @@ async def heartbeat_tick(ctx: dict[str, Any]) -> int:
     # One tick per minute even if two workers run (or arq retries the cron job).
     if not await ctx["redis"].set(f"hq:tick:{int(time.time() // 60)}", "1", nx=True, ex=120):
         return 0
-    return len(await scheduler.tick())
+    return len(await scheduler.tick_due())
 
 
 async def startup(ctx: dict[str, Any]) -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from app.logs import setup_logging
+
+    setup_logging(get_settings().log_level)
     events.mark_worker_process()
+    from app import hardening, obs
+
+    hardening.make_non_dumpable()  # agent runs start the subscription CLIs from this process too
+
+    obs.setup(service_name="la-agent-hq-worker")
+    from app.runtime import recovery
+
+    try:  # runs this worker was executing when it stopped: fail them so the self-healing retry takes over
+        await recovery.recover_interrupted(chat=False, background=True)
+    except Exception:  # noqa: BLE001
+        log.exception("Recovering interrupted runs failed")
     log.info("worker started")
 
 
@@ -44,4 +57,5 @@ class WorkerSettings:
     functions: ClassVar[list[Any]] = [func(drain_agent, keep_result=0, timeout=get_settings().max_run_minutes * 60 * 6)]
     cron_jobs: ClassVar[list[Any]] = [cron(heartbeat_tick, second=0)]  # every minute
     on_startup = startup
-    max_jobs = 4
+    # Every agent can drain at once, plus room for the per-minute tick (4 used to starve duties: LAUNCH_AUDIT H4).
+    max_jobs = get_settings().max_agents + 5

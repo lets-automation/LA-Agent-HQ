@@ -39,7 +39,7 @@ async def _arq() -> Any:
 
 
 async def enqueue_run(
-    agent_id: int, trigger: str, *, task_id: int | None = None, conversation_id: int | None = None, note: str = ""
+    agent_id: int, trigger: str, *, task_id: int | None = None, conversation_id: int | None = None, note: str = "", attempt: int = 1
 ) -> int | None:
     """Queue a run (skipped if an identical one is already queued or the hourly cap is hit). Returns its id."""
     s = get_settings()
@@ -53,7 +53,7 @@ async def enqueue_run(
         if (await db.execute(recent)).scalar_one() >= s.max_runs_per_hour:
             log.warning("agent %s hit MAX_RUNS_PER_HOUR=%s; not queueing %s run", agent_id, s.max_runs_per_hour, trigger)
             return None
-        run = Run(agent_id=agent_id, trigger=trigger, task_id=task_id, conversation_id=conversation_id, note=note)
+        run = Run(agent_id=agent_id, trigger=trigger, task_id=task_id, conversation_id=conversation_id, note=note, attempt=attempt)
         db.add(run)
         await db.commit()
         run_id = run.id
@@ -90,10 +90,12 @@ async def drain(agent_id: int) -> None:
             await execute_run(run.id)
         except Exception:  # noqa: BLE001 — one broken run must not stop the queue
             log.exception("run %s crashed", run.id)
+            from app.runtime import recovery  # local: recovery imports this module
+
             async with sessionmaker()() as db:
-                r = await db.get(Run, run.id)
+                r = await db.get(Run, run.id, execution_options={"all_companies": True})
                 if r is not None and r.status in (RunStatus.queued, RunStatus.running):
-                    r.status, r.error, r.finished_at = RunStatus.failed, "Internal error while running.", utcnow()
+                    await recovery.fail_run(db, r, "Internal error while running.")  # self-healing retry + inbox put back
                     await db.commit()
 
 
@@ -101,7 +103,14 @@ def spawn(coro: Coroutine[Any, Any, Any]) -> None:
     """Run a small background job in this process (kept referenced; tests wait for it in `wait_idle`)."""
     task = asyncio.create_task(coro)
     _background.add(task)
-    task.add_done_callback(_background.discard)
+    task.add_done_callback(_finished)
+
+
+def _finished(task: asyncio.Task[Any]) -> None:
+    """Background jobs (lessons, reviews, reports, indexing…) must never fail silently."""
+    _background.discard(task)
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.error("background job %s failed", task.get_coro().__qualname__ if task.get_coro() else "?", exc_info=exc)
 
 
 async def commit_and_wake(db: AsyncSession) -> None:
@@ -109,7 +118,19 @@ async def commit_and_wake(db: AsyncSession) -> None:
     wake: set[int] = db.info.pop("wake", set())
     lessons: set[int] = db.info.pop("lessons", set())
     missions: set[int] = db.info.pop("missions", set())
+    reviews: set[int] = db.info.pop("mission_reviews", set())
+    changed: set[int] = db.info.pop("agent_changed", set())
     await db.commit()
+    if changed:
+        from app.services.quality import schedule_auto_check
+
+        for agent_id in sorted(changed):
+            schedule_auto_check(agent_id)
+    if reviews:
+        from app.services.missions import review_step
+
+        for task_id in sorted(reviews):
+            spawn(review_step(task_id))
     for agent_id in sorted(wake):
         await enqueue_run(agent_id, "inbox")
     if missions:
@@ -120,10 +141,10 @@ async def commit_and_wake(db: AsyncSession) -> None:
             if m is not None and m.lead_agent_id:
                 await enqueue_run(m.lead_agent_id, "mission", note=f"mission:{mission_id}")
     if lessons:
-        from app.services.memory import record_lesson  # memory -> gateway -> models; keep this module light
+        from app.services.memory import after_task_done  # memory -> gateway -> models; keep this module light
 
         for task_id in sorted(lessons):
-            spawn(record_lesson(task_id))
+            spawn(after_task_done(task_id))
 
 
 async def wait_idle(timeout: float = 30.0) -> None:

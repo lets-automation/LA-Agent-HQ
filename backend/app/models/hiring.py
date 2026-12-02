@@ -6,7 +6,7 @@ import enum
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Enum, ForeignKey, Integer, Text
+from sqlalchemy import JSON, Boolean, Enum, ForeignKey, Index, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin
@@ -48,6 +48,7 @@ class InboxItem(CompanyScoped, TimestampMixin, Base):
     """Something an agent should look at on its next run. Unread items wake the agent at its heartbeat."""
 
     __tablename__ = "inbox_item"
+    __table_args__ = (Index("ix_inbox_item_agent_read", "agent_id", "read"),)  # "unread for this agent" on every heartbeat
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     agent_id: Mapped[int] = mapped_column(ForeignKey("agent.id", ondelete="CASCADE"), index=True)

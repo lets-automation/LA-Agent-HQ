@@ -7,7 +7,25 @@ export type Conversation = {
   agent_name: string;
   agent_avatar: string;
   updated_at: string;
+  project_id?: number | null;
+  pinned?: boolean;
+  archived?: boolean;
 };
+
+export type ProjectColor = "" | "blue" | "green" | "amber" | "red" | "violet";
+export type ChatProject = {
+  id: number;
+  name: string;
+  emoji: string;
+  color: ProjectColor;
+  instructions: string;
+  default_agent_id: number | null;
+  default_agent_name: string | null;
+  position: number;
+  chats: number;
+  created_at: string | null;
+};
+export type ChatProjectDetail = ChatProject & { conversations: Conversation[] };
 
 export type Attachment = { id: number; filename: string; mime: string; size: number };
 
@@ -79,6 +97,7 @@ export type Agent = {
   unread_inbox?: number;
   system_prompt?: string;
   skills?: string[];
+  heartbeat_checklist?: string;
 };
 
 export type AgentSpec = {
@@ -93,6 +112,7 @@ export type AgentSpec = {
   manager_id: number | null;
   avatar?: string;
   duties?: Duty[];
+  heartbeat_checklist?: string;
 };
 
 export type Hire = {
@@ -148,7 +168,7 @@ export type TaskComment = { id: number; body: string; author_type: "agent" | "us
 export type Deliverable = {
   id: number;
   task_id: number | null;
-  kind: "markdown" | "file" | "link" | "dataset";
+  kind: "markdown" | "file" | "link" | "dataset" | "slides";
   title: string;
   agent_name: string | null;
   agent_avatar: string | null;
@@ -173,6 +193,8 @@ export type RunRow = {
   summary: string;
   error: string | null;
   steps: number;
+  /** Someone else's private chat: shown, but its content isn't. */
+  private?: boolean;
   step_list?: Step[];
   note?: string;
 };
@@ -199,7 +221,7 @@ export type Goal = {
 export type Approval = {
   id: number;
   action_type: string;
-  status: "pending" | "rejected" | "executed" | "failed";
+  status: "pending" | "executing" | "rejected" | "executed" | "failed";
   preview: string;
   payload: Record<string, unknown>;
   agent_id: number | null;
@@ -380,7 +402,14 @@ export type McpServerRow = {
   last_error: string | null;
   refreshed_at: string | null;
   agent_tool: string;
+  /** Sign-in the server publishes (OAuth); empty when it needs none. */
+  auth?: { type?: "oauth"; issuer?: string; provider?: string; scopes?: string[]; account?: string | null };
+  signin?: "none" | "required" | "token" | "signed_in";
+  host?: string | null;
+  /** Sign-in button info (never tokens): provider name, whether it can work now, who is signed in. */
+  oauth?: { provider: string; ready: boolean; why: string; account: string | null; redirect_uri: string } | null;
 };
+export type McpServerDetail = McpServerRow & { agents: { id: number; name: string; avatar: string; has_access: boolean }[] };
 export type SkillTestInput = { name: string; input: string };
 export type SkillResult = { name: string; output: string; error: string | null; at: string; agent: string | null };
 export type SkillRow = {
@@ -389,6 +418,7 @@ export type SkillRow = {
   description: string;
   version: number;
   archived: boolean;
+  company_wide?: boolean;
   agents: { id: number; name: string }[];
   updated_at: string | null;
   instructions?: string;
@@ -427,11 +457,12 @@ export type MissionStep = {
   n: number;
   task_id: number;
   title: string;
-  state: "waiting" | "waiting_hire" | "todo" | "in_progress" | "review" | "done" | "blocked" | "backlog";
+  state: "waiting" | "waiting_hire" | "todo" | "in_progress" | "review" | "reviewing" | "fixing" | "done" | "blocked" | "backlog";
   agent: { id: number; name: string; avatar: string } | null;
   depends_on: number[];
   waiting_hire_id: number | null;
   result: string;
+  review?: { attempts: number; last: string; ok?: boolean } | null;
 };
 export type MissionRow = {
   id: number;
@@ -445,4 +476,155 @@ export type MissionRow = {
   steps: MissionStep[];
   created_at: string | null;
   finished_at: string | null;
+};
+
+export type AttentionData = {
+  total: number;
+  failed_runs: { id: number; agent: string | null; agent_id: number; trigger: string; task_id: number | null; attempt: number; error: string; at: string | null }[];
+  retrying: { id: number; agent: string | null; attempt: number; retry_at: string | null; error: string }[];
+  stuck_runs: { id: number; agent: string | null; trigger: string; queued_at: string | null }[];
+  blocked_tasks: { id: number; title: string; agent: string | null; reason: string }[];
+  failed_approvals: { id: number; preview: string; result: string }[];
+  failed_docs: { id: number; title: string; error: string }[];
+};
+
+/** GET /api/today — the home page. */
+export type TodayState = "working" | "needs_you" | "failed" | "paused" | "idle";
+export type TodayData = {
+  now: string;
+  timezone: string;
+  paused: boolean;
+  counts: { needs_you: number; working: number; delivered: number };
+  needs_you: {
+    approvals: Approval[];
+    approvals_total: number;
+    hires: Hire[];
+    hires_total: number;
+    review: { id: number; title: string; agent_id: number | null; agent_name: string | null; agent_avatar: string | null; updated_at: string | null }[];
+    review_total: number;
+    questions: {
+      message_id: number;
+      conversation_id: number;
+      question: string;
+      agent_id: number | null;
+      agent_name: string | null;
+      agent_avatar: string | null;
+      created_at: string | null;
+    }[];
+    problems: AttentionData;
+  };
+  working: {
+    run_id: number;
+    status: "running" | "queued";
+    agent_id: number;
+    agent_name: string | null;
+    agent_avatar: string | null;
+    label: string;
+    trigger: string;
+    task_id: number | null;
+    conversation_id: number | null;
+    steps: number;
+    started_at: string | null;
+    queued_at: string | null;
+  }[];
+  later: { at: string; label: string; kind: "duty" | "checklist" | "routine"; agent_id: number | null; agent_name: string | null; agent_avatar: string | null }[];
+  delivered: (Deliverable & { task_status: TaskStatus | null })[];
+  team: { id: number; name: string; title: string; avatar: string; is_chief: boolean; state: TodayState; doing: string | null; waiting_on_you: number; next_at: string | null }[];
+  spend: { spent: number; limit: number; engine: string };
+};
+
+export type WatcherRow = {
+  id: number;
+  name: string;
+  url: string;
+  every_minutes: number;
+  condition: "change" | "contains" | "missing";
+  keyword: string;
+  action: "alert" | "task";
+  agent_id: number | null;
+  agent_name: string | null;
+  instruction: string;
+  enabled: boolean;
+  last_checked_at: string | null;
+  last_changed_at: string | null;
+  last_error: string | null;
+  fired: number;
+  preview: string;
+};
+export type ResearchJobRow = {
+  id: number;
+  question: string;
+  status: "planning" | "researching" | "comparing" | "writing" | "done" | "failed";
+  conversation_id: number | null;
+  angles: { angle: string; status: string; findings: string }[];
+  comparison: string;
+  deliverable_id: number | null;
+  error: string | null;
+  created_at: string | null;
+  finished_at: string | null;
+};
+export type ChannelStatus = { configured: boolean; linked: boolean; external_id: string | null };
+
+export type TimelineItem = {
+  kind: "model" | "tool";
+  label: string;
+  start_ms: number;
+  ms: number;
+  status: string;
+  purpose?: string;
+  summary?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cost_usd?: number;
+};
+
+export type RunTimeline = { run_id: number; status: string; total_ms: number; model_ms: number; tool_ms: number; calls: number; tokens: number; items: TimelineItem[] };
+
+export type UsageStat = { calls: number; tokens: number; cost: number; avg_ms: number };
+export type UsageGroupRow = UsageStat & { key: string | number | null; label: string };
+export type UsageAnalytics = {
+  month: string;
+  total: UsageStat;
+  person: UsageGroupRow[];
+  mission: UsageGroupRow[];
+  agent: UsageGroupRow[];
+  purpose: UsageGroupRow[];
+  engine: UsageGroupRow[];
+  by_day: (UsageStat & { date: string })[];
+};
+
+export type WorkState = "waiting" | "working" | "delivered" | "done" | "blocked" | "failed";
+export type WorkItem = {
+  id: string;
+  source: "task" | "duty" | "chat";
+  ref_id: number;
+  title: string;
+  asked_by: string;
+  asked_at: string | null;
+  request: string;
+  state: WorkState;
+  status: string;
+  output: string;
+  deliverables: { id: number; title: string; kind: string }[];
+  finished_at: string | null;
+  attempts: number;
+  problem: string | null;
+  cost_usd: number;
+  mission: string | null;
+  priority: string | null;
+  chat_title?: string | null;
+};
+export type AgentWork = {
+  summary: {
+    total: number;
+    by_state: Record<WorkState, number>;
+    finished: number;
+    open: number;
+    problems: number;
+    completion_pct: number;
+    finished_this_week: number;
+    avg_task_hours: number | null;
+    by_source: Record<WorkItem["source"], number>;
+  };
+  items: WorkItem[];
 };

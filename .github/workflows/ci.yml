@@ -27,6 +27,8 @@ jobs:
         run: pip install -r requirements-dev.txt -c requirements.lock ruff
       - name: Lint
         run: ruff check app tests
+      - name: Agent instructions stay small and linked
+        run: python ../scripts/check_agent_docs.py
       - name: Migrations match the models
         env:
           DATABASE_URL: sqlite+aiosqlite:///./ci.db

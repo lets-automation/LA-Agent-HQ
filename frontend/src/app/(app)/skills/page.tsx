@@ -1,9 +1,11 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
 import { useState } from "react";
 import useSWR from "swr";
 import { FlaskConical, Loader2, Plus, RotateCcw, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { selectClass } from "@/components/agents/agent-form";
 import { EmptyState } from "@/components/empty-state";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useAgents } from "@/hooks/use-agents";
 import { useMe } from "@/hooks/use-me";
@@ -168,9 +171,22 @@ function Editor({ skill, canEdit, onSaved }: { skill: SkillRow; canEdit: boolean
         )}
       </div>
 
+      <label className="flex items-center justify-between gap-3 rounded-xl border p-3 text-sm">
+        <span>
+          <span className="block font-medium">Company style guide</span>
+          <span className="block text-xs text-muted-foreground">Apply to every agent automatically (brand voice, languages, formats), without ticking each one.</span>
+        </span>
+        <Switch
+          checked={!!skill.company_wide}
+          disabled={!canEdit || skill.archived}
+          aria-label="Company style guide"
+          onCheckedChange={(on) => void act(() => api(`/api/skills/${skill.id}`, { method: "PATCH", body: JSON.stringify({ company_wide: on }) }), on ? "Now applies to every agent" : "No longer company-wide")}
+        />
+      </label>
+
       <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <p className="text-sm font-medium">Agents with this skill</p>
+          <p className="text-sm font-medium">Agents with this skill{skill.company_wide ? " (and everyone, as the style guide)" : ""}</p>
           <div className="mt-2 space-y-1">
             {(agents ?? []).filter((a) => a.status !== "terminated").map((a) => (
               <label key={a.id} className="flex items-center gap-2 text-sm">
@@ -224,12 +240,13 @@ function Editor({ skill, canEdit, onSaved }: { skill: SkillRow; canEdit: boolean
 }
 
 export default function SkillsPage() {
+  usePageTitle("Skills");
   const me = useMe();
   const isAdmin = me.role === "admin";
-  const { data: skills, mutate } = useSWR<SkillRow[]>("/api/skills");
+  const { data: skills, mutate, error: skillsError } = useSWR<SkillRow[]>("/api/skills");
   const [selected, setSelected] = useState<number | null>(null);
   const current = selected ?? skills?.[0]?.id ?? null;
-  const { data: detail, mutate: refresh } = useSWR<SkillRow>(current ? `/api/skills/${current}` : null);
+  const { data: detail, mutate: refresh, error: detailError } = useSWR<SkillRow>(current ? `/api/skills/${current}` : null);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState({ name: "", description: "", instructions: "" });
 
@@ -260,7 +277,9 @@ export default function SkillsPage() {
         )}
       </div>
 
-      {!skills ? (
+      {!skills && skillsError ? (
+        <LoadError error={skillsError} onRetry={() => void mutate()} />
+        ) : !skills ? (
         <Skeleton className="h-64 w-full" />
       ) : skills.length === 0 ? (
         <EmptyState icon={Sparkles} title="No skills yet" description='For example "Gujarati WhatsApp follow-up", "Proposal format" or "How we price chatbots".' />
@@ -278,6 +297,7 @@ export default function SkillsPage() {
                 <span className="flex items-center gap-2 font-medium">
                   {s.name}
                   {s.archived && <Badge variant="secondary">Archived</Badge>}
+                  {s.company_wide && !s.archived && <Badge variant="outline">Everyone</Badge>}
                 </span>
                 <span className="block truncate text-xs text-muted-foreground">
                   v{s.version} · {s.agents.length ? s.agents.map((a) => a.name).join(", ") : "no agents"}
@@ -286,7 +306,7 @@ export default function SkillsPage() {
             ))}
           </nav>
           <div className="min-w-0 rounded-2xl border p-5">
-            {detail && detail.id === current ? <Editor key={`${detail.id}:${detail.version}:${detail.agents.length}:${detail.archived}`} skill={detail} canEdit={isAdmin} onSaved={() => Promise.all([refresh(), mutate()])} /> : <Skeleton className="h-64 w-full" />}
+            {detail && detail.id === current ? <Editor key={`${detail.id}:${detail.version}`} /* toggles read the prop, so unsaved text survives them */ skill={detail} canEdit={isAdmin} onSaved={() => Promise.all([refresh(), mutate()])} /> : detailError && !detail ? <LoadError error={detailError} what="this skill" onRetry={() => void refresh()} /> : <Skeleton className="h-64 w-full" />}
           </div>
         </div>
       )}

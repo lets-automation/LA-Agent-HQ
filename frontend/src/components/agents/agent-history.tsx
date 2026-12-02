@@ -4,6 +4,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { History, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -45,7 +46,7 @@ function who(changedBy: string, names: Map<number, string>): string {
 
 /** Every saved version of the agent's setup, with what changed, who changed it and a one-click restore. */
 export function AgentHistory({ agentId, canRestore, onRestored }: { agentId: number; canRestore: boolean; onRestored: () => void }) {
-  const { data, mutate } = useSWR<AgentRevisionRow[]>(`/api/agents/${agentId}/revisions`);
+  const { data, mutate, error: dataError } = useSWR<AgentRevisionRow[]>(`/api/agents/${agentId}/revisions`);
   const { data: agents } = useAgents();
   const [confirm, setConfirm] = useState<AgentRevisionRow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,6 +66,8 @@ export function AgentHistory({ agentId, canRestore, onRestored }: { agentId: num
       setBusy(false);
     }
   }
+
+  if (!data && dataError) return <LoadError error={dataError} onRetry={() => void mutate()} />;
 
   if (!data) return <Skeleton className="h-40 w-full" />;
   if (!data.length) return <EmptyState icon={History} title="No history yet" description="Changes to this agent's setup will be listed here." />;

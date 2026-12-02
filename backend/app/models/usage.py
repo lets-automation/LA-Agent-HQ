@@ -13,7 +13,9 @@ class LLMUsage(CompanyScoped, TimestampMixin, Base):
     """`created_at` is the call time. task/run/conversation ids are plain ints: cost history outlives deletions."""
 
     __tablename__ = "llm_usage"
-    __table_args__ = (Index("ix_llm_usage_created_at", "created_at"),)
+    # The budget guard sums this month's cost per company/agent before every model call.
+    __table_args__ = (Index("ix_llm_usage_created_at", "created_at"), Index("ix_llm_usage_company_created", "company_id", "created_at"),
+                      Index("ix_llm_usage_agent_created", "agent_id", "created_at"))  # fmt: skip
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     agent_id: Mapped[int | None] = mapped_column(ForeignKey("agent.id", ondelete="SET NULL"), index=True)
@@ -28,3 +30,4 @@ class LLMUsage(CompanyScoped, TimestampMixin, Base):
     cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
     web_searches: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)  # wall time of the model call (run timeline)

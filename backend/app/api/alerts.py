@@ -20,8 +20,8 @@ router = APIRouter(prefix="/api/alerts", tags=["alerts"])
 
 @router.get("")
 async def list_alerts(_user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    rows = (await db.execute(select(Alert).order_by(Alert.id.desc()).limit(50))).scalars()
-    unread = (await db.execute(select(func.count()).select_from(Alert).where(Alert.read_at.is_(None)))).scalar_one()
+    rows = (await db.execute(select(Alert).where(Alert.dismissed_at.is_(None)).order_by(Alert.id.desc()).limit(50))).scalars()
+    unread = (await db.execute(select(func.count()).select_from(Alert).where(Alert.read_at.is_(None), Alert.dismissed_at.is_(None)))).scalar_one()
     return {"alerts": [alert_out(a) for a in rows], "unread": unread}
 
 
@@ -37,3 +37,16 @@ async def mark_read(body: ReadIn, _user: User = Depends(current_user), db: Async
     await db.execute(q.values(read_at=utcnow()))
     await db.commit()
     return {"ok": True}
+
+
+@router.post("/dismiss")
+async def dismiss(body: ReadIn, _user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Remove alerts from the bell (`ids`, or all when None). They stay in the database, so the same alert
+    (same dedupe key) does not fire again; a new situation (next month's budget, a new plan window) still alerts."""
+    now = utcnow()
+    q = update(Alert).where(Alert.dismissed_at.is_(None))
+    if body.ids is not None:
+        q = q.where(Alert.id.in_(body.ids))
+    result = await db.execute(q.values(dismissed_at=now, read_at=func.coalesce(Alert.read_at, now)))
+    await db.commit()
+    return {"ok": True, "removed": result.rowcount}

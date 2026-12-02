@@ -12,7 +12,11 @@ from app.services.agents import AgentRuleError, check_manager, name_taken, valid
 
 # Config fields that are versioned (status/pause is operational, not config).
 FIELDS = ("name", "title", "role_description", "system_prompt", "model", "tools", "skills", "heartbeat_cron", "duties",
-          "monthly_budget_usd", "manager_id", "avatar")  # fmt: skip
+          "heartbeat_checklist", "monthly_budget_usd", "manager_id", "avatar")  # fmt: skip
+
+
+# Changes that can change how well the agent works -> its quality checks re-run.
+QUALITY_FIELDS = {"system_prompt", "model", "tools", "skills"}
 
 
 def snapshot(agent: Agent) -> dict[str, Any]:
@@ -49,6 +53,8 @@ async def record(db: AsyncSession, agent: Agent, before: dict[str, Any] | None, 
         version = 2
     rev = AgentRevision(agent_id=agent.id, version=version, changed_by=changed_by, reason=reason, changes=changes, snapshot=after)
     db.add(rev)
+    if set(changes) & QUALITY_FIELDS:  # quality checks re-run after commit (services/quality.schedule_auto_check)
+        db.info.setdefault("agent_changed", set()).add(agent.id)
     await db.flush()
     return rev
 

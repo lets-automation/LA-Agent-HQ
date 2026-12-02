@@ -16,8 +16,10 @@ from app.api import (
     agents,
     alerts,
     approvals,
+    attention,
     auth,
     budget,
+    channels,
     chats,
     companies,
     company,
@@ -30,21 +32,26 @@ from app.api import (
     leads,
     mcp,
     missions,
+    projects,
     quality,
+    research,
     routines,
     skills,
     tasks,
     telegram,
+    today,
     users,
+    watchers,
 )
 from app.config import get_settings
 from app.db import tenancy
 from app.db.session import sessionmaker
+from app.logs import setup_logging
 from app.runtime import events, scheduler
 from app.services import ratelimit
 from app.services.seed import ensure_company, seed_agents
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+setup_logging(get_settings().log_level)
 log = logging.getLogger(__name__)
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -69,10 +76,21 @@ async def first_run_setup() -> None:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     s = get_settings()
     s.require_secrets()
+    from app import hardening, obs
+
+    hardening.make_non_dumpable()  # CLI child processes can't read this process's secrets (/proc/<pid>/environ)
+
+    obs.setup()
     try:
         await first_run_setup()
     except Exception:  # noqa: BLE001 — DB may not be migrated yet; /health will say so
         log.exception("First-run setup failed (did you run `alembic upgrade head`?)")
+    try:  # replies/runs this process was doing when it stopped can't finish any more: close them properly
+        from app.runtime import recovery
+
+        await recovery.recover_interrupted(chat=True, background=s.run_mode == "inline")
+    except Exception:  # noqa: BLE001 — never block startup
+        log.exception("Recovering interrupted work failed")
     background: list[asyncio.Task[None]] = []
     if s.run_mode == "worker":
         background.append(asyncio.create_task(events.relay_from_redis()))  # live activity from the worker
@@ -83,13 +101,20 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
         background.append(asyncio.create_task(telegram_svc.run_forever()))
         background.append(asyncio.create_task(telegram_svc.notify_forever()))
+    if s.app_env != "test":
+        from app.services import channels as channels_svc
+
+        background += [asyncio.create_task(job) for job in channels_svc.background_tasks()]  # Slack / Discord / WhatsApp Board
     yield
     for task in background:
         task.cancel()
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="LA Agent HQ", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+    # Interactive API docs only outside production (the schema maps every endpoint for an attacker).
+    docs = not get_settings().is_production
+    app = FastAPI(title="LA Agent HQ", lifespan=lifespan, docs_url="/api/docs" if docs else None,
+                  openapi_url="/api/openapi.json" if docs else None, redoc_url=None)  # fmt: skip
 
     @app.middleware("http")
     async def origin_check(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
@@ -102,11 +127,13 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
             response.headers.setdefault(k, v)
+        if get_settings().is_production:  # API answers are data, never a page: nothing may run in them
+            response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
         return response
 
     app.include_router(health.router)
     for module in (auth, chats, files, budget, company, agents, hires, approvals, tasks, activity, users, knowledge, leads, engines, alerts,
-                   integrations, routines, telegram, mcp, skills, quality, companies, missions):
+                   integrations, routines, telegram, mcp, skills, quality, companies, missions, attention, watchers, research, channels, projects, today):
         app.include_router(module.router)
     return app
 

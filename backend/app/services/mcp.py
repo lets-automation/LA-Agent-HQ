@@ -20,6 +20,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
+from app.config import is_protected_env
 from app.db.base import utcnow
 from app.db.session import sessionmaker
 from app.models import McpServer
@@ -60,8 +61,11 @@ def check_secret_refs(values: dict[str, str], what: str) -> dict[str, str]:
         k, v = str(k).strip(), str(v).strip()
         if not k:
             continue
-        if not ENV_REF.match(v):
+        m = ENV_REF.match(v)
+        if not m:
             raise McpError(f"{what} '{k}': use a reference like ${{MY_TOKEN}} and put the real value in .env (secrets aren't stored in the app).")
+        if is_protected_env(m.group(1)):
+            raise McpError(f"{what} '{k}': {m.group(1)} is one of the app's own secrets and can't be sent to a connected app. Add a separate variable for it.")
         out[k] = v
     return out
 
@@ -73,6 +77,8 @@ def _expand(values: dict[str, str]) -> dict[str, str]:
         name = m.group(1) if m else ""
         if not name or name not in os.environ:
             raise McpError(f"{name or v} isn't set in the server's .env.")
+        if is_protected_env(name):  # also for apps saved before this rule existed
+            raise McpError(f"{name} is one of the app's own secrets and can't be sent to a connected app.")
         out[k] = os.environ[name]
     return out
 
@@ -98,7 +104,7 @@ def policy_for(server: McpServer, tool: str) -> str:
 # --------------------------------------------------------------------------------------------- connecting
 
 
-def _transport(server: McpServer) -> Any:
+def _transport(server: McpServer, extra_headers: dict[str, str] | None = None) -> Any:
     from mcp import StdioServerParameters
 
     if server.transport == "stdio":
@@ -109,11 +115,12 @@ def _transport(server: McpServer) -> Any:
         return StdioServerParameters(command=server.command, args=list(server.args or []), env={**base_env, **_expand(server.env or {})})
     if not server.url or not server.url.startswith(("https://", "http://")):
         raise McpError("This connection needs an http(s) URL.")
-    if not server.headers:
+    headers = {**_expand(server.headers or {}), **(extra_headers or {})}
+    if not headers:
         return server.url
     from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
-    return streamable_http_client(server.url, http_client=create_mcp_http_client(headers=_expand(server.headers)))
+    return streamable_http_client(server.url, http_client=create_mcp_http_client(headers=headers))
 
 
 def _client(server: McpServer, transport: Any = None) -> Any:
@@ -126,8 +133,14 @@ def _client(server: McpServer, transport: Any = None) -> Any:
 TRANSPORT_OVERRIDE: dict[str, Any] = {}
 
 
-def _connect(server: McpServer) -> Any:
-    return _client(server, TRANSPORT_OVERRIDE.get(server.slug))
+async def _connect(server: McpServer) -> Any:
+    """A client for the app, with the signed-in account's token when there is one (refreshed when needed)."""
+    override = TRANSPORT_OVERRIDE.get(server.slug)
+    if override is not None:
+        return _client(server, override)
+    from app.services import mcp_oauth
+
+    return _client(server, _transport(server, await mcp_oauth.auth_headers(server)))
 
 
 def _describe_exc(exc: BaseException) -> str:
@@ -137,11 +150,49 @@ def _describe_exc(exc: BaseException) -> str:
     return text[:300]
 
 
+async def discover_auth(server: McpServer) -> dict[str, Any]:
+    """What sign-in the server says it needs, from its public OAuth protected-resource metadata (RFC 9728).
+    {} when it publishes none (no sign-in, or a token in the headers). Never raises."""
+    if server.transport != "http" or not server.url:
+        return {}
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    parts = urlsplit(server.url)
+    base = f"{parts.scheme}://{parts.netloc}/.well-known/oauth-protected-resource"
+    path = parts.path.rstrip("/")
+    for url in ([f"{base}{path}"] if path else []) + [base]:
+        try:
+            async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
+                r = await client.get(url, headers={"Accept": "application/json"})
+            data = r.json() if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("authorization_servers"):
+            issuer = str(data["authorization_servers"][0])
+            return {"type": "oauth", "issuer": issuer, "provider": urlsplit(issuer).hostname or issuer,
+                    "scopes": [str(s) for s in (data.get("scopes_supported") or [])][:50]}  # fmt: skip
+    return {}
+
+
+def signin_state(server: McpServer) -> str:
+    """none = no sign-in needed · signed_in = signed in from the app · token = a token from .env in its headers ·
+    required = sign-in needed."""
+    if not (server.auth or {}).get("type"):
+        return "none"
+    if server.oauth_secret:
+        return "signed_in"
+    if any(k.lower() == "authorization" for k in (server.headers or {})):
+        return "token"
+    return "required"
+
+
 async def discover(server: McpServer) -> list[dict[str, Any]]:
     """Connect and list the server's tools (raises McpError)."""
     try:
         async with asyncio.timeout(CONNECT_TIMEOUT_S):
-            async with _connect(server) as client:
+            async with await _connect(server) as client:
                 result = await client.list_tools()
     except McpError:
         raise
@@ -184,7 +235,7 @@ async def call(server: McpServer, tool: str, arguments: dict[str, Any]) -> str:
     """Run one MCP tool. Errors reported by the server become ToolError (the agent sees them)."""
     try:
         async with asyncio.timeout(CALL_TIMEOUT_S + 10):
-            async with _connect(server) as client:
+            async with await _connect(server) as client:
                 result = await client.call_tool(tool, arguments)
     except McpError as exc:
         raise ToolError(str(exc)) from exc
@@ -281,6 +332,9 @@ async def refresh(server_id: int) -> McpServer:
         server = await db.get(McpServer, server_id)
         if server is None:
             raise McpError("Connection not found.")
+        found = await discover_auth(server)  # even when listing fails, show what sign-in it needs
+        if found:  # keep what we know (signed-in account, registration) when the server just doesn't answer this time
+            server.auth = {**(server.auth or {}), **found}
         try:
             server.tools = await discover(server)
             server.last_error = None
@@ -304,5 +358,23 @@ def server_out(s: McpServer) -> dict[str, Any]:
         "tools": [{**{k: t.get(k) for k in ("name", "description", "read_only", "destructive")}, "policy": policy_for(s, t["name"])}
                   for t in s.tools or []],
         "last_error": s.last_error, "refreshed_at": s.refreshed_at.isoformat() if s.refreshed_at else None,
-        "agent_tool": f"{AGENT_TOOL_PREFIX}{s.slug}",
+        "agent_tool": f"{AGENT_TOOL_PREFIX}{s.slug}", "auth": {k: v for k, v in (s.auth or {}).items() if k != "client"},
+        "signin": signin_state(s), "host": _host(s), "oauth": _oauth_out(s),
     }  # fmt: skip
+
+
+def _oauth_out(s: McpServer) -> dict[str, Any] | None:
+    """What the page needs for a Sign in button (never the tokens)."""
+    if not (s.auth or {}).get("issuer"):
+        return None
+    from app.services import mcp_oauth
+
+    ok, why = mcp_oauth.ready(s)
+    return {"provider": mcp_oauth.provider_name(s.auth["issuer"]), "ready": ok, "why": why, "account": (s.auth or {}).get("account"),
+            "redirect_uri": mcp_oauth.redirect_uri()}  # fmt: skip
+
+
+def _host(s: McpServer) -> str | None:
+    from urllib.parse import urlsplit
+
+    return urlsplit(s.url).hostname if s.transport == "http" and s.url else None

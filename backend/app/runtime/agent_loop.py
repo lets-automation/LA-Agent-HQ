@@ -10,8 +10,10 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
+from app import obs
 from app.config import get_settings
 from app.llm import gateway
 from app.llm.gateway import CallMeta, LLMError
@@ -30,6 +32,17 @@ class LoopResult:
     cost_usd: float = 0.0
     error: str | None = None
     stop: str = "end_turn"  # end_turn | max_steps | timeout | refusal | error
+    retryable: bool = True  # False for failures a retry can't fix (paused, budget, plan limit, missing key/login)
+    refused: bool = False  # the gateway refused (budget used up / paused): the Board already has an alert for that
+
+
+NOT_RETRYABLE_HINTS = ("api key", "signed in", "usage limit", "not allowed", "paused", "budget", "isn't set", "has no anthropic")
+
+
+def is_retryable(exc: Exception) -> bool:
+    from app.llm.gateway import BudgetExceeded
+
+    return not isinstance(exc, BudgetExceeded) and not any(h in str(exc).lower() for h in NOT_RETRYABLE_HINTS)
 
 
 def _clip(value: Any, limit: int = 600) -> str:
@@ -56,7 +69,25 @@ async def run_loop(
     tools: list[dict[str, Any]],
     purpose: str = "chat",
 ) -> LoopResult:
-    """Run one agent turn to completion. `messages` is extended in place (append-only)."""
+    """Run one agent turn to completion inside an `invoke_agent` span. `messages` is extended in place."""
+    with obs.span(f"invoke_agent {purpose}", **{"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.id": str(ctx.agent_id),
+                                                "gen_ai.request.model": model, "la.purpose": purpose, "la.run_id": ctx.run_id}) as sp:  # fmt: skip
+        result = await _run_loop(ctx, model=model, system=system, messages=messages, tools=tools, purpose=purpose)
+        obs.set_attrs(sp, **{"la.steps": len(result.steps), "la.cost_usd": result.cost_usd, "la.stop": result.stop})
+        if result.error:
+            obs.mark_error(sp, result.error)
+        return result
+
+
+async def _run_loop(
+    ctx: ToolContext,
+    *,
+    model: str,
+    system: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    purpose: str = "chat",
+) -> LoopResult:
     s = get_settings()
     result = LoopResult()
     started = time.monotonic()
@@ -86,7 +117,8 @@ async def run_loop(
             final, usage = await gateway.stream(model=model, system=system, messages=messages, tools=tools or None,
                                                 meta=meta, on_text=on_text, on_block_start=on_block_start)  # fmt: skip
         except LLMError as exc:
-            result.error, result.stop = str(exc), "error"
+            result.error, result.stop, result.retryable = str(exc), "error", is_retryable(exc)
+            result.refused = isinstance(exc, gateway.BudgetExceeded)
             break
         result.cost_usd += usage.cost_usd
         messages.append({"role": "assistant", "content": final.content})
@@ -122,6 +154,7 @@ async def run_loop(
 
         tool_results: list[dict[str, Any]] = []
         for block in tool_uses:
+            step_t0, step_at = time.monotonic(), datetime.now(UTC).isoformat()
             steps_used += 1
             if steps_used > s.max_tool_steps:
                 content, is_error = f"Tool step limit ({s.max_tool_steps}) reached; finish now with what you have.", True
@@ -129,7 +162,7 @@ async def run_loop(
             else:
                 content, is_error, summary = await execute_tool(ctx, block.name, block.input)
             step = {"id": block.id, "tool": block.name, "summary": summary, "status": "error" if is_error else "done",
-                    "input": _clip(block.input), "output": _clip(content, 1500)}  # fmt: skip
+                    "input": _clip(block.input), "output": _clip(content, 1500), "at": step_at, "ms": int((time.monotonic() - step_t0) * 1000)}  # fmt: skip
             result.steps.append(step)
             await ctx.emit({"type": "step", **step})
             tool_results.append({"type": "tool_result", "tool_use_id": block.id, "content": content, "is_error": is_error})

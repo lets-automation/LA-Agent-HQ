@@ -18,3 +18,26 @@ export function ago(iso: string | null | undefined): string {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return `${Math.floor(s / 86400)} d ago`;
 }
+
+
+/** Download format for a deliverable kind: PowerPoint for decks, Excel for datasets, Word otherwise. */
+export function downloadFormat(kind: string | undefined): { format: string; label: string } {
+  if (kind === "slides") return { format: "pptx", label: "PowerPoint" };
+  if (kind === "dataset") return { format: "xlsx", label: "Excel" };
+  return { format: "docx", label: "Word" };
+}
+
+/** Markdown -> plain one-line text for previews: "**Brief:** see [list](u)" -> "Brief: see list". Keeps snake_case. */
+export function plainText(md: string | null | undefined): string {
+  return (md ?? "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*\|?[\s:|-]+\|?\s*$/gm, " ")
+    .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
+    .replace(/(^|[\s(])\*(\S[^*\n]*?)\*(?=[\s).,!?:;]|$)/gm, "$1$2")
+    .replace(/`([^`\n]*)`/g, "$1")
+    .replace(/\|/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}

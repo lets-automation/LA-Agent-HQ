@@ -1,4 +1,4 @@
-# Production add-ons (use together with docker-compose.yml, see DEPLOY.md):
+# Production add-ons (use together with docker-compose.yml, see docs/DEPLOY.md):
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 # - caddy: HTTPS on HQ_DOMAIN (Let's Encrypt), the only service reachable from the internet
 # - backup: nightly 02:00 IST Postgres dump + files archive into ./backups, kept BACKUP_KEEP_DAYS (14) days
@@ -10,6 +10,14 @@ x-logging: &logging
     max-file: "5"
 
 services:
+  # Production mode is forced here, not left to .env: Secure cookies, secret checks, no public API docs.
+  api:
+    environment:
+      APP_ENV: production
+  worker:
+    environment:
+      APP_ENV: production
+
   caddy:
     image: caddy:2.10
     restart: unless-stopped

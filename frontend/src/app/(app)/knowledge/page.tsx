@@ -1,9 +1,12 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
+import { ConfirmButton } from "@/components/confirm-button";
 import { useRef, useState } from "react";
 import useSWR from "swr";
 import { AlertCircle, CheckCircle2, Download, FileUp, Loader2, RefreshCw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { MemoryNotes } from "@/components/knowledge/memory-notes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,7 +40,7 @@ function Documents() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const { data: docs, mutate } = useSWR<Doc[]>("/api/knowledge", {
+  const { data: docs, mutate, error: docsError } = useSWR<Doc[]>("/api/knowledge", {
     refreshInterval: (d) => (d?.some((x) => x.status === "processing") ? 2000 : 0),
   });
 
@@ -99,7 +102,9 @@ function Documents() {
         </Button>
       </div>
 
-      {!docs ? (
+      {!docs && docsError ? (
+        <LoadError error={docsError} onRetry={() => void mutate()} />
+        ) : !docs ? (
         <Skeleton className="h-32 w-full rounded-2xl" />
       ) : docs.length === 0 ? null : (
         <ul className="divide-y rounded-2xl border" aria-label="Documents">
@@ -131,9 +136,9 @@ function Documents() {
                   <Button variant="ghost" size="icon-sm" aria-label={`Re-index ${d.title}`} onClick={() => void act(d, "reindex")}>
                     <RefreshCw />
                   </Button>
-                  <Button variant="ghost" size="icon-sm" aria-label={`Delete ${d.title}`} onClick={() => void act(d, "delete")}>
+                  <ConfirmButton variant="ghost" size="icon-sm" aria-label={`Delete ${d.title}`} title={`Delete “${d.title}” from the knowledge base?`} description="Agents won’t find it in searches any more. This can’t be undone." onConfirm={() => act(d, "delete")}>
                     <Trash2 />
-                  </Button>
+                  </ConfirmButton>
                 </>
               )}
             </li>
@@ -147,7 +152,7 @@ function Documents() {
 function TrySearch() {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
-  const { data: hits, isLoading } = useSWR<Hit[]>(query ? `/api/knowledge/search?q=${encodeURIComponent(query)}` : null);
+  const { data: hits, isLoading, error: hitsError, mutate: hitsReload } = useSWR<Hit[]>(query ? `/api/knowledge/search?q=${encodeURIComponent(query)}` : null);
   return (
     <div>
       <form
@@ -164,6 +169,7 @@ function TrySearch() {
       </form>
       <p className="mt-2 text-xs text-muted-foreground">This is exactly what agents get back from knowledge_search.</p>
       <div className="mt-4 space-y-3">
+        {hitsError && <LoadError error={hitsError} what="search results" onRetry={() => void hitsReload()} />}
         {isLoading && <Skeleton className="h-24 w-full rounded-xl" />}
         {hits?.length === 0 && <p className="text-sm text-muted-foreground">No matches. Upload documents that cover this.</p>}
         {hits?.map((h, i) => (
@@ -180,6 +186,7 @@ function TrySearch() {
 }
 
 export default function KnowledgePage() {
+  usePageTitle("Knowledge");
   return (
     <div className="mx-auto w-full max-w-4xl px-4 py-6 md:px-8 md:py-10">
       <h1 className="text-2xl font-semibold tracking-tight">Knowledge</h1>

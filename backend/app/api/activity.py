@@ -8,9 +8,11 @@ from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import current_user
 from app.db import tenancy
+from app.db.session import get_db
 from app.models import User
 from app.runtime import events
 
@@ -20,10 +22,12 @@ KEEPALIVE_S = 15
 
 
 @router.get("/stream")
-async def stream(request: Request, agent_id: int | None = None, _user: User = Depends(current_user)) -> StreamingResponse:
+async def stream(request: Request, agent_id: int | None = None, _user: User = Depends(current_user),
+                 db: AsyncSession = Depends(get_db)) -> StreamingResponse:  # fmt: skip
     """`data: {event}` lines until the browser disconnects. `agent_id` filters to one agent. Only events of the
     viewer's current company (system events without a company pass through)."""
     viewer_company = tenancy.current_company.get()
+    await db.close()  # the login check is done: don't hold a pooled DB connection for hours of streaming
 
     async def gen() -> AsyncIterator[str]:
         async with events.subscribe() as queue:

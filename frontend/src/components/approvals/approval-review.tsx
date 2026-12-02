@@ -3,8 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import useSWR, { useSWRConfig } from "swr";
-import { AlertTriangle, Check, CheckCircle2, Globe, Mail, Megaphone, MessageCircle, Pencil, Send, Terminal, X, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Globe, Mail, Megaphone, MessageCircle, Pencil, Send, Terminal, X, XCircle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -27,7 +28,7 @@ const ACTION: Record<string, { label: string; icon: typeof Send }> = {
 
 function useRefreshApprovals() {
   const { mutate } = useSWRConfig();
-  return () => mutate((k) => typeof k === "string" && k.startsWith("/api/approvals"));
+  return () => mutate((k) => typeof k === "string" && (k.startsWith("/api/approvals") || k === "/api/today"));
 }
 
 /** Human label for a payload field: "json_body" -> "Json body". */
@@ -83,6 +84,11 @@ export function ApprovalReview({ approval, compact }: { approval: Approval; comp
           </p>
           <p className="font-medium">{meta.label}</p>
         </div>
+        {approval.status === "executing" && (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground" role="status">
+            <Loader2 className="size-3.5 animate-spin" /> Sending…
+          </span>
+        )}
         {approval.status === "executed" && (
           <span className="inline-flex items-center gap-1 text-xs">
             <CheckCircle2 className="size-3.5" style={{ color: "var(--status-good)" }} /> Done
@@ -181,7 +187,8 @@ export function ApprovalReview({ approval, compact }: { approval: Approval; comp
 
 /** Chat card with the approval's live state. */
 export function ApprovalCard({ approvalId }: { approvalId: number }) {
-  const { data } = useSWR<Approval>(`/api/approvals/${approvalId}`);
+  const { data, error: dataError, mutate: dataReload } = useSWR<Approval>(`/api/approvals/${approvalId}`);
+  if (!data && dataError) return <LoadError error={dataError} onRetry={() => void dataReload()} />;
   if (!data) return <Skeleton className="h-28 w-full rounded-2xl" />;
   return <ApprovalReview approval={data} compact />;
 }

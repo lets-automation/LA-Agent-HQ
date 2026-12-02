@@ -26,7 +26,7 @@ from app.models import (
     TaskComment,
     TaskStatus,
 )
-from app.runtime import events
+from app.runtime import events, recovery
 from app.runtime.agent_loop import run_loop
 from app.runtime.context import build_system
 from app.runtime.queue import commit_and_wake, enqueue_run
@@ -134,9 +134,11 @@ async def execute_run(run_id: int) -> None:
             await db.commit()
             return
 
+        consumed: list[int] = []  # inbox items this run takes; put back if it fails (so the retry sees them)
         for i in items:
             if i.kind != InboxKind.task_assigned or (focus is not None and i.ref_id == focus.id):
                 i.read = True
+                consumed.append(i.id)
         if focus is not None:
             run.task_id = focus.id
             if focus.status in (TaskStatus.todo, TaskStatus.backlog):
@@ -149,6 +151,7 @@ async def execute_run(run_id: int) -> None:
                 if t is not None and t.conversation_id:
                     run.conversation_id = t.conversation_id
                     break
+        run.inbox_ids = consumed
         run.status, run.started_at = RunStatus.running, utcnow()
         agent.last_run_at = run.started_at
         brief = await _task_brief(db, focus) if focus else None
@@ -181,18 +184,25 @@ async def execute_run(run_id: int) -> None:
         run.steps_json, run.cost_usd, run.summary = result.steps, round(result.cost_usd, 6), result.text[:4000]
         run.error, run.finished_at = result.error, utcnow()
         run.status = RunStatus.failed if result.error and result.stop in ("error", "timeout") else RunStatus.succeeded
+        needs_attention, retry_note = False, ""
+        if run.status == RunStatus.failed and trigger != "chat":  # self-healing: retry later, or flag it for the Board
+            retry_note = recovery.plan_retry(run, result.retryable)
+            if not retry_note and not result.refused:  # budget/kill switch: the budget alert already says so
+                needs_attention = True
+                retry_note = "This needs the Board's attention (see Activity → Needs attention)."
+            await recovery.restore_inbox(db, run)
         if task_id is not None:
             task = await db.get(Task, task_id)
             if task is not None and task.status == TaskStatus.in_progress:
                 if run.status == RunStatus.failed:
                     await task_svc.add_comment(db, task, author_type="agent", author_id=agent_id,
-                                               body=f"My run failed: {result.error}. I'll retry on my next heartbeat.")  # fmt: skip
+                                               body=f"My run failed: {result.error}. {retry_note}".strip())  # fmt: skip
                 elif result.text:  # the agent forgot task_update: file its answer as the result
                     await task_svc.set_status(db, task, TaskStatus.review, result_summary=result.text[:4000], actor_agent_id=agent_id)
         if mission_id is not None:  # post the combined answer into the chat the mission came from
             m = await db.get(Mission, mission_id)
             chief = await db.get(Agent, agent_id)
-            if m is not None and chief is not None and m.status == "synthesizing":
+            if m is not None and chief is not None and m.status == "synthesizing" and run.retry_at is None:  # (a retry is pending)
                 await missions.finish(db, m, result.text, result.error)
                 await post_to_board(db, chief, m.final_output, conversation_id=m.conversation_id, run_id=run_id,
                                     cards=[{"kind": "mission", "mission_id": m.id, "title": m.title}])  # fmt: skip
@@ -202,6 +212,11 @@ async def execute_run(run_id: int) -> None:
 
     await events.publish({"type": "run_finished", "run_id": run_id, "agent_id": agent_id, "agent": agent_name,
                           "status": status.value, "cost_usd": result.cost_usd, "summary": result.text[:300], "error": result.error})  # fmt: skip
-    if more is not None:
+    if needs_attention:
+        from app.services import alerts
+
+        await alerts.fire(f"run_failed:{run_id}", kind="run", level="warning", title=f"{agent_name}'s work needs attention",
+                          body=f"A {trigger} run failed and won't be retried: {result.error}", link="/activity")  # fmt: skip
+    if more is not None and status != RunStatus.failed:  # after a failure the retry (or next heartbeat) picks them up
         await enqueue_run(agent_id, "inbox")
 

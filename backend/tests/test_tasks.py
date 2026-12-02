@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.models import Agent, Deliverable, InboxItem, InboxKind, Message, Run, RunStatus, Task, TaskStatus, User
 from app.runtime import queue
 from tests.conftest import login
-from tests.fakes import FakeAnthropic, chief_reviewer, is_tool_result_turn, last_user_text, reply, text, tool, worker
+from tests.fakes import FakeAnthropic, chief_reviewer, first_user_text, is_tool_result_turn, last_user_text, reply, text, tool, worker
 from tests.test_chat import ORIGIN, sse_events
 
 
@@ -33,8 +33,7 @@ async def test_delegation_chain_from_chat_to_report(client: httpx.AsyncClient, a
 
     def chief(kw: dict[str, Any]) -> dict[str, Any]:
         """Answers by what it is asked (its chat turn and its inbox runs can interleave)."""
-        first = kw["messages"][0]["content"]
-        in_chat = not (isinstance(first, str) and "New items in your inbox" in first)
+        in_chat = "New items in your inbox" not in first_user_text(kw)
         if in_chat:
             return reply(text("Delegated: research to the Research Analyst, outreach to the Sales Writer.")) if is_tool_result_turn(kw) else delegate
         return chief_reviewer(kw)

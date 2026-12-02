@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -21,7 +22,8 @@ import anthropic
 from anthropic.types.beta import BetaMessage
 from sqlalchemy import func, select
 
-from app.config import env_value, get_settings
+from app import obs
+from app.config import env_value, get_settings, is_protected_env
 from app.db import tenancy
 from app.db.session import sessionmaker
 from app.llm import cli_backend
@@ -67,6 +69,8 @@ def api_key_for(company: Any | None) -> str:
     .env variable). Client companies are never routed through our key or a subscription (spec, Phase 9)."""
     if company is not None and not tenancy.is_primary_id(company.id):
         var = str((company.settings_json or {}).get("anthropic_key_env") or "")
+        if var and is_protected_env(var):  # never the founder's key or another app secret, whatever the settings say
+            raise LLMError(f"{company.name} is set to use {var}, which belongs to the app itself. Give it its own key variable in Settings → Companies.")
         key = env_value(var) if var else ""
         if not key:
             raise LLMError(f"{company.name} has no Anthropic API key yet. Add it to .env as {var or 'CLIENT_NAME_ANTHROPIC_API_KEY'}, "
@@ -136,7 +140,7 @@ async def ensure_allowed(agent_id: int | None) -> Company | None:
     return company
 
 
-async def record_usage(model: str, usage: Any, meta: CallMeta, *, cost: float | None = None) -> LLMUsage:
+async def record_usage(model: str, usage: Any, meta: CallMeta, *, cost: float | None = None, duration_ms: int = 0) -> LLMUsage:
     """Write one ledger row for a finished call and return it (`cost` overrides the price table)."""
     server = getattr(usage, "server_tool_use", None)
     row = LLMUsage(
@@ -151,6 +155,7 @@ async def record_usage(model: str, usage: Any, meta: CallMeta, *, cost: float | 
         cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
         cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
         web_searches=(getattr(server, "web_search_requests", 0) or 0) if server else 0,
+        duration_ms=max(0, int(duration_ms)),
     )
     row.cost_usd = cost if cost is not None else cost_usd(
         model,
@@ -198,7 +203,7 @@ def _plain_error(exc: Exception) -> LLMError:
 
 async def _cli_call(backend: str, *, model: str, company: Any, system: Any, messages: list[dict[str, Any]], meta: CallMeta,
                     tools: list[dict[str, Any]] | None, on_text: TextCallback | None,
-                    on_block_start: BlockCallback | None) -> tuple[Any, LLMUsage]:  # fmt: skip
+                    on_block_start: BlockCallback | None, started: float = 0.0) -> tuple[Any, LLMUsage]:  # fmt: skip
     """One call through a subscription CLI. Raises cli_backend.CLIError (with `.limited`) on failure."""
     cli_model = engines.engine_model(backend, model, company)
     try:
@@ -209,19 +214,37 @@ async def _cli_call(backend: str, *, model: str, company: Any, system: Any, mess
     except Exception as exc:  # noqa: BLE001
         log.exception("CLI call crashed (%s)", backend)
         raise LLMError("The subscription CLI call failed unexpectedly. Please try again.") from exc
-    usage = await record_usage(f"{backend}:{msg.model}", msg.usage, meta, cost=0.0)  # paid by the subscription
+    usage = await record_usage(f"{backend}:{msg.model}", msg.usage, meta, cost=0.0, duration_ms=int((time.monotonic() - started) * 1000) if started else 0)
     return msg, usage
+
+
+def with_history_cache(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A copy of `messages` with a cache breakpoint on the last user turn, so the conversation so far (and every earlier
+    tool step) is read from the prompt cache on the next call instead of billed in full again. The caller's list is
+    never changed. Turns too short to cache are simply not cached by the API (no error)."""
+    if not messages or messages[-1].get("role") != "user":
+        return messages
+    last = messages[-1]
+    content = last.get("content")
+    if isinstance(content, str):
+        blocks: list[Any] = [{"type": "text", "text": content}]
+    elif isinstance(content, list) and content and isinstance(content[-1], dict):
+        blocks = list(content)
+    else:
+        return messages
+    blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
+    return [*messages[:-1], {**last, "content": blocks}]
 
 
 async def _api_call(*, company: Any = None, model: str, system: Any, messages: list[dict[str, Any]], meta: CallMeta, tools: list[dict[str, Any]] | None,
                     max_tokens: int | None, effort: str | None, on_text: TextCallback | None,
-                    on_block_start: BlockCallback | None) -> tuple[BetaMessage, LLMUsage]:  # fmt: skip
+                    on_block_start: BlockCallback | None, started: float = 0.0) -> tuple[BetaMessage, LLMUsage]:  # fmt: skip
     s = get_settings()
     kwargs: dict[str, Any] = {
         "model": model,
         "max_tokens": max_tokens or s.llm_max_tokens,
         "system": system,
-        "messages": messages,
+        "messages": with_history_cache(messages),
         "thinking": {"type": "adaptive"},  # reasoning stays hidden (display defaults to "omitted")
         "output_config": {"effort": effort or s.llm_effort},
     }
@@ -244,7 +267,7 @@ async def _api_call(*, company: Any = None, model: str, system: Any, messages: l
     except Exception as exc:  # noqa: BLE001 — mapped to a plain-language message
         log.warning("LLM call failed (%s): %s", type(exc).__name__, exc)
         raise _plain_error(exc) from exc
-    usage = await record_usage(final.model or model, final.usage, meta)
+    usage = await record_usage(final.model or model, final.usage, meta, duration_ms=int((time.monotonic() - started) * 1000) if started else 0)
     if usage.cost_usd > 0:
         await alerts.check_budgets(meta.agent_id)
     return final, usage
@@ -264,6 +287,25 @@ async def stream(
 ) -> tuple[BetaMessage, LLMUsage]:
     """One model call (after the budget check), on the engine the plan-limit guard picks. Returns the final
     message and its usage row."""
+    started = time.monotonic()
+    with obs.span(f"chat {model}", **{"gen_ai.operation.name": "chat", "gen_ai.request.model": model, "la.purpose": meta.purpose,
+                                      "la.agent_id": meta.agent_id, "la.run_id": meta.run_id}) as sp:  # fmt: skip
+        try:
+            result = await _stream(model=model, system=system, messages=messages, meta=meta, tools=tools, max_tokens=max_tokens, effort=effort,
+                                   on_text=on_text, on_block_start=on_block_start, started=started)  # fmt: skip
+        except LLMError as exc:
+            obs.mark_error(sp, str(exc))
+            raise
+        usage = result[1]
+        obs.set_attrs(sp, **{"gen_ai.system": "anthropic" if ":" not in usage.model else usage.model.split(":", 1)[0],
+                             "gen_ai.response.model": usage.model, "gen_ai.usage.input_tokens": usage.input_tokens,
+                             "gen_ai.usage.output_tokens": usage.output_tokens, "la.cost_usd": usage.cost_usd})  # fmt: skip
+        return result
+
+
+async def _stream(*, model: str, system: Any, messages: list[dict[str, Any]], meta: CallMeta, tools: list[dict[str, Any]] | None,
+                  max_tokens: int | None, effort: str | None, on_text: TextCallback | None, on_block_start: BlockCallback | None,
+                  started: float) -> tuple[BetaMessage, LLMUsage]:  # fmt: skip
     company = await ensure_allowed(meta.agent_id)
     route = await engines.route(company)
     if route["limited"]:
@@ -271,7 +313,7 @@ async def stream(
         raise BudgetExceeded(engines.limit_message(route))
     backend = route["engine"]
     call = {"model": model, "system": system, "messages": messages, "meta": meta, "tools": tools,
-            "on_text": on_text, "on_block_start": on_block_start}  # fmt: skip
+            "on_text": on_text, "on_block_start": on_block_start, "started": started}  # fmt: skip
     for attempt in (1, 2):
         if backend not in engines.CLI_ENGINES:
             result = await _api_call(company=company, max_tokens=max_tokens, effort=effort, **call)

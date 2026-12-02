@@ -9,7 +9,22 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+// Writes still in flight, by method + path + body: a double click (or a second tap while the first is sending) joins
+// the first request instead of creating, sending or deleting twice.
+const inFlight = new Map<string, Promise<unknown>>();
+
+export function api<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method === "GET" || init.body instanceof FormData) return request<T>(path, init);
+  const key = `${method} ${path} ${typeof init.body === "string" ? init.body : ""}`;
+  const running = inFlight.get(key);
+  if (running) return running as Promise<T>;
+  const promise = request<T>(path, init).finally(() => inFlight.delete(key));
+  inFlight.set(key, promise);
+  return promise;
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");

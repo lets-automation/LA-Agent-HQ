@@ -244,6 +244,9 @@ class AskInput(BaseModel):
     question: str = Field(description="A clear question with the options and your recommendation")
 
 
+QUESTION_PREFIX = "**Question for the Board:**"  # the Today page finds open questions by this opening
+
+
 async def _ask_board(ctx: ToolContext, args: AskInput) -> str:
     if ctx.live_chat:
         raise ToolError("You are already chatting with the Board — just ask in your reply.")
@@ -251,7 +254,7 @@ async def _ask_board(ctx: ToolContext, args: AskInput) -> str:
         agent = await db.get(Agent, ctx.agent_id)
         assert agent is not None
         card = {"kind": "question", "question": args.question, "agent": agent.name}
-        msgs = await post_to_board(db, agent, f"**Question for the Board:** {args.question}", cards=[card],
+        msgs = await post_to_board(db, agent, f"{QUESTION_PREFIX} {args.question}", cards=[card],
                                    conversation_id=ctx.conversation_id, run_id=ctx.run_id)  # fmt: skip
         await db.commit()
     await ctx.emit({"type": "board_message", "conversation_ids": [m.conversation_id for m in msgs]})

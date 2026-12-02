@@ -6,7 +6,7 @@ import enum
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Enum, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Enum, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import AwareDateTime, Base, TimestampMixin, utcnow
@@ -56,6 +56,7 @@ class TaskPriority(str, enum.Enum):
 
 class Task(CompanyScoped, TimestampMixin, Base):
     __tablename__ = "task"
+    __table_args__ = (Index("ix_task_assignee_status", "assignee_agent_id", "status"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     goal_id: Mapped[int | None] = mapped_column(ForeignKey("goal.id", ondelete="SET NULL"), index=True)
@@ -95,6 +96,7 @@ class DeliverableKind(str, enum.Enum):
     file = "file"
     link = "link"
     dataset = "dataset"
+    slides = "slides"  # JSON deck -> PowerPoint download
 
 
 class Deliverable(CompanyScoped, TimestampMixin, Base):
@@ -108,6 +110,7 @@ class Deliverable(CompanyScoped, TimestampMixin, Base):
     # markdown text / URL / CSV text for datasets; files use `path` (relative to FILES_DIR)
     content: Mapped[str] = mapped_column(Text, default="")
     path: Mapped[str | None] = mapped_column(String(500))
+    meta: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # e.g. a dataset's chart {"type", "x", "y", "title"}
 
 
 class RunStatus(str, enum.Enum):
@@ -122,6 +125,8 @@ class Run(CompanyScoped, TimestampMixin, Base):
     """One agent work session: a chat turn, a task, an inbox check, a scheduled duty."""
 
     __tablename__ = "run"
+    # Hourly run cap, health, attention and reports filter runs by agent/status over time.
+    __table_args__ = (Index("ix_run_agent_created", "agent_id", "created_at"), Index("ix_run_status_created", "status", "created_at"))
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     agent_id: Mapped[int] = mapped_column(ForeignKey("agent.id", ondelete="CASCADE"), index=True)
@@ -136,6 +141,11 @@ class Run(CompanyScoped, TimestampMixin, Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     error: Mapped[str | None] = mapped_column(Text)
+    # Self-healing: which try this is, and when a failed run will be retried (None = no retry pending).
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    retry_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), index=True)
+    # Inbox items this run took (marked read); put back if it fails or is interrupted (runtime/recovery.py).
+    inbox_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
 
 
 class Mission(CompanyScoped, TimestampMixin, Base):
@@ -154,3 +164,6 @@ class Mission(CompanyScoped, TimestampMixin, Base):
     created_by: Mapped[str] = mapped_column(String(40), default="human")
     final_output: Mapped[str] = mapped_column(Text, default="")
     finished_at: Mapped[datetime | None] = mapped_column(AwareDateTime())
+    # Review gate: the Chief checks each step's result before later steps use it (and sends weak work back).
+    review_gate: Mapped[bool] = mapped_column(Boolean, default=True)
+    reviews: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # task id -> {"attempts", "last"}

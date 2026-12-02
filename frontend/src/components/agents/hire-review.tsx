@@ -21,7 +21,7 @@ import { AgentForm } from "./agent-form";
 function useRefreshAfterDecision() {
   const { mutate } = useSWRConfig();
   return () =>
-    mutate((key) => typeof key === "string" && (key.startsWith("/api/hires") || key.startsWith("/api/agents") || key.startsWith("/api/approvals")));
+    mutate((key) => typeof key === "string" && (key.startsWith("/api/hires") || key.startsWith("/api/agents") || key.startsWith("/api/approvals") || key === "/api/today"));
 }
 
 const STATUS = {

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageTitle } from "@/hooks/use-page-title";
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -181,6 +182,7 @@ function OrgChart({ agents, onChanged }: { agents: Agent[]; onChanged: () => Pro
 }
 
 export default function OrgPage() {
+  usePageTitle("Org chart");
   const me = useMe();
   const { data: agents, error, mutate } = useAgents();
   return (

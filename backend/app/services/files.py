@@ -21,6 +21,9 @@ DOC_EXTS = {".pdf", ".docx", ".xlsx"}
 ALLOWED_EXTS = TEXT_EXTS | DOC_EXTS | {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 # Cap extracted text per file so one upload can't eat the whole context/budget.
 MAX_TEXT_CHARS = 200_000
+# Images sent to the model: the API refuses images over 5 MB (and scales anything bigger than ~1568 px anyway).
+IMAGE_MAX_SIDE = 1568
+IMAGE_MAX_BYTES = 3_500_000  # base64 adds a third, so this stays under the 5 MB limit
 
 
 class FileRejected(ValueError):
@@ -112,7 +115,40 @@ def extract_text(filename: str, data: bytes) -> str | None:
     return text
 
 
+def fit_image(data: bytes, mime: str) -> tuple[bytes, str]:
+    """Shrink a photo to what the model can take (≤ IMAGE_MAX_SIDE px, ≤ IMAGE_MAX_BYTES). Small images pass through
+    unchanged. Returns (bytes, mime); raises FileRejected for files that aren't readable images. CPU-bound: call it
+    in a thread from async code."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            w, h = probe.size
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise FileRejected("That image couldn't be read. Try a JPG or PNG.") from exc
+    if len(data) <= IMAGE_MAX_BYTES and max(w, h) <= IMAGE_MAX_SIDE:
+        return data, mime
+    with Image.open(io.BytesIO(data)) as im:
+        im.seek(0)  # animated GIF/WebP: first frame
+        img = ImageOps.exif_transpose(im)
+        img.thumbnail((IMAGE_MAX_SIDE, IMAGE_MAX_SIDE))
+        keep_alpha = img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
+        for quality in (85, 75, 60, 45):
+            buf = io.BytesIO()
+            if keep_alpha:
+                img.convert("RGBA").save(buf, format="PNG", optimize=True)
+                out, out_mime = buf.getvalue(), "image/png"
+            else:
+                img.convert("RGB").save(buf, format="JPEG", quality=quality, optimize=True)
+                out, out_mime = buf.getvalue(), "image/jpeg"
+            if len(out) <= IMAGE_MAX_BYTES:
+                return out, out_mime
+            if keep_alpha:  # a huge transparent PNG: drop transparency and try JPEG sizes
+                keep_alpha = False
+    return out, out_mime
+
+
 def image_block(rel_path: str, mime: str) -> dict[str, object]:
-    """Messages-API image content block for a stored image."""
-    data = base64.b64encode(resolve(rel_path).read_bytes()).decode()
-    return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+    """Messages-API image content block for a stored image (older, oversized uploads are shrunk on the fly)."""
+    data, mime = fit_image(resolve(rel_path).read_bytes(), mime)
+    return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(data).decode()}}

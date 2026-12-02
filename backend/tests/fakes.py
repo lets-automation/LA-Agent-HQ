@@ -72,6 +72,17 @@ def agent_of(kwargs: dict[str, Any]) -> str | None:
     return m.group(1) if m else None
 
 
+def _text_of(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text")
+
+
+def first_user_text(kwargs: dict[str, Any]) -> str:
+    """Text of the first user turn (a plain string or text blocks: the gateway may add a cache breakpoint block)."""
+    return _text_of(kwargs["messages"][0]["content"])
+
+
 def last_user_text(kwargs: dict[str, Any]) -> str:
     """Text of the latest user turn ('' when it only carries tool results)."""
     content = kwargs["messages"][-1]["content"]

@@ -6,6 +6,7 @@ import os
 import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 40
 os.environ["ANTHROPIC_API_KEY"] = "test-key"
@@ -14,7 +15,7 @@ os.environ["FILES_DIR"] = tempfile.mkdtemp(prefix="hq-test-files-")
 os.environ["SCHEDULER_ENABLED"] = "false"  # tests call scheduler.tick() explicitly
 os.environ["EMBEDDINGS"] = "hash"  # no model download in tests
 os.environ["LLM_BACKEND"] = "api"  # tests always use the scripted fake client, never a real CLI
-os.environ["LLM_BACKEND"] = "api"  # tests always use the scripted fake client, never a real CLI
+os.environ["QUALITY_AUTO_DELAY_S"] = "0"  # quality re-checks run right after a setup change (tests wait_idle)
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
@@ -85,6 +86,35 @@ async def engine(tmp_path: Path) -> AsyncIterator[object]:
     queue._drains.clear()
     await eng.dispose()
     redis_svc.set_redis(None)
+
+
+@pytest.fixture(autouse=True)
+def fake_dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
+    """No network in tests: made-up host names resolve to a public address, unless a test maps them elsewhere."""
+    from app.services import netguard
+
+    table: dict[str, list[str]] = {}
+
+    async def resolve(host: str) -> list[str]:
+        return table.get(host, ["93.184.216.34"])
+
+    monkeypatch.setattr(netguard, "resolve", resolve)
+    return table
+
+
+@pytest.fixture(autouse=True)
+def mcp_auth_probe(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """No network in tests: connected apps publish no sign-in requirements unless a test uses the real probe
+    (this fixture's return value) with a fake HTTP transport."""
+    from app.services import mcp as mcp_svc
+
+    real = mcp_svc.discover_auth
+
+    async def none(server: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(mcp_svc, "discover_auth", none)
+    return real
 
 
 @pytest.fixture(autouse=True)
